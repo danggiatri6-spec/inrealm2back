@@ -1,0 +1,43 @@
+{
+  "format": "inrealm-scene-pack",
+  "formatVersion": 1,
+  "scene": {
+    "id": "scene_ocean_retreat",
+    "title": "Ocean Retreat",
+    "description": "A read-only ocean environment with a sample static model.",
+    "createdAt": "2026-12-09T00:00:00Z",
+    "updatedAt": "2026-12-09T00:00:00Z"
+  },
+  "content": {
+    "environment": {
+      "type": "equirectangular",
+      "image": "assets/environment/ocean.jpg",
+      "rotationDegrees": 0,
+      "exposure": 1
+    },
+    "models": [
+      {
+        "id": "lounge_chair",
+        "name": "Lounge Chair",
+        "asset": "assets/models/lounge-chair.glb",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "thumbnail": "thumbnails/preview.jpg"
+  }
+}

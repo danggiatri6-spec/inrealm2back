@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: inrealm
+      POSTGRES_PASSWORD: inrealm_dev_password
+      POSTGRES_DB: inrealm2
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inrealm -d inrealm2"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  migrate:
+    build: .
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    environment:
+      INREALM_ENV: development
+      INREALM_DATABASE_URL: postgresql+psycopg://inrealm:inrealm_dev_password@postgres:5432/inrealm2
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      INREALM_ENV: development
+      INREALM_DATABASE_URL: postgresql+psycopg://inrealm:inrealm_dev_password@postgres:5432/inrealm2
+      INREALM_REDIS_URL: redis://redis:6379/0
+      INREALM_PUBLIC_BASE_URL: http://127.0.0.1:8000
+      INREALM_VIEWER_BASE_URL: http://127.0.0.1:3000
+      INREALM_CORS_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      INREALM_OWNER_API_KEY: dev-owner-key-change-me
+      INREALM_STORAGE_BACKEND: local
+      INREALM_DATA_DIR: /app/data
+    volumes:
+      - blobdata:/app/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+  blobdata:

@@ -1,0 +1,4515 @@
+{
+  "components": {
+    "schemas": {
+      "AgentDeploymentClaimOut": {
+        "properties": {
+          "deployment": {
+            "$ref": "#/components/schemas/DeploymentOut"
+          },
+          "glb_download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Glb Download Url"
+          },
+          "glb_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Glb Sha256"
+          },
+          "manifest": {
+            "title": "Manifest",
+            "type": "object"
+          }
+        },
+        "required": [
+          "deployment",
+          "glb_download_url",
+          "glb_sha256",
+          "manifest"
+        ],
+        "title": "AgentDeploymentClaimOut",
+        "type": "object"
+      },
+      "AnchorCommandRequest": {
+        "properties": {
+          "binding_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Id"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "parcel_id": {
+            "default": "",
+            "title": "Parcel Id",
+            "type": "string"
+          },
+          "region_corner": {
+            "default": "",
+            "title": "Region Corner",
+            "type": "string"
+          },
+          "region_name": {
+            "title": "Region Name",
+            "type": "string"
+          },
+          "speaker_uuid": {
+            "default": "",
+            "title": "Speaker Uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "region_name",
+          "message"
+        ],
+        "title": "AnchorCommandRequest",
+        "type": "object"
+      },
+      "AnchorCommandResponse": {
+        "properties": {
+          "binding_id": {
+            "title": "Binding Id",
+            "type": "integer"
+          },
+          "delta": {
+            "title": "Delta",
+            "type": "number"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "new_anchor_z": {
+            "title": "New Anchor Z",
+            "type": "number"
+          },
+          "old_anchor_z": {
+            "title": "Old Anchor Z",
+            "type": "number"
+          },
+          "region_name": {
+            "title": "Region Name",
+            "type": "string"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "binding_id",
+          "scene_id",
+          "region_name",
+          "old_anchor_z",
+          "new_anchor_z",
+          "delta",
+          "mode",
+          "message"
+        ],
+        "title": "AnchorCommandResponse",
+        "type": "object"
+      },
+      "AssetGrantOut": {
+        "properties": {
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "url",
+          "media_type"
+        ],
+        "title": "AssetGrantOut",
+        "type": "object"
+      },
+      "AssetIntegrityAuditIn": {
+        "properties": {
+          "limit": {
+            "default": 50,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "title": "AssetIntegrityAuditIn",
+        "type": "object"
+      },
+      "AssetIntegrityAuditItem": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "referenced_by_revisions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Referenced By Revisions",
+            "type": "array"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "status": {
+            "pattern": "^(verified|missing|corrupt|unavailable)$",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256",
+          "size_bytes",
+          "paths",
+          "referenced_by_revisions",
+          "status"
+        ],
+        "title": "AssetIntegrityAuditItem",
+        "type": "object"
+      },
+      "AssetIntegrityAuditOut": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AssetIntegrityAuditItem"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "checked_count": {
+            "title": "Checked Count",
+            "type": "integer"
+          },
+          "corrupt_count": {
+            "title": "Corrupt Count",
+            "type": "integer"
+          },
+          "deletion_performed": {
+            "title": "Deletion Performed",
+            "type": "boolean"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "missing_count": {
+            "title": "Missing Count",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "read_only": {
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "total_digests": {
+            "title": "Total Digests",
+            "type": "integer"
+          },
+          "unavailable_count": {
+            "title": "Unavailable Count",
+            "type": "integer"
+          },
+          "verified_count": {
+            "title": "Verified Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scene_id",
+          "offset",
+          "limit",
+          "total_digests",
+          "checked_count",
+          "verified_count",
+          "missing_count",
+          "corrupt_count",
+          "unavailable_count",
+          "has_more",
+          "read_only",
+          "deletion_performed",
+          "assets"
+        ],
+        "title": "AssetIntegrityAuditOut",
+        "type": "object"
+      },
+      "AssetRepairOut": {
+        "properties": {
+          "asset_path": {
+            "title": "Asset Path",
+            "type": "string"
+          },
+          "history_modified": {
+            "title": "History Modified",
+            "type": "boolean"
+          },
+          "quota_modified": {
+            "title": "Quota Modified",
+            "type": "boolean"
+          },
+          "restored": {
+            "title": "Restored",
+            "type": "boolean"
+          },
+          "revision_number": {
+            "minimum": 1.0,
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scene_id",
+          "asset_path",
+          "revision_number",
+          "sha256",
+          "size_bytes",
+          "restored",
+          "history_modified",
+          "quota_modified"
+        ],
+        "title": "AssetRepairOut",
+        "type": "object"
+      },
+      "BindingCreate": {
+        "properties": {
+          "anchor_x": {
+            "default": 0.0,
+            "title": "Anchor X",
+            "type": "number"
+          },
+          "anchor_y": {
+            "default": 0.0,
+            "title": "Anchor Y",
+            "type": "number"
+          },
+          "anchor_z": {
+            "default": 0.0,
+            "title": "Anchor Z",
+            "type": "number"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "gateway_id": {
+            "title": "Gateway Id",
+            "type": "string"
+          },
+          "hide_outside_parcel": {
+            "default": true,
+            "title": "Hide Outside Parcel",
+            "type": "boolean"
+          },
+          "parcel_id": {
+            "default": "",
+            "title": "Parcel Id",
+            "type": "string"
+          },
+          "region_corner": {
+            "default": "",
+            "title": "Region Corner",
+            "type": "string"
+          },
+          "region_name": {
+            "default": "",
+            "title": "Region Name",
+            "type": "string"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gateway_id",
+          "scene_id"
+        ],
+        "title": "BindingCreate",
+        "type": "object"
+      },
+      "BindingOut": {
+        "properties": {
+          "anchor_x": {
+            "title": "Anchor X",
+            "type": "number"
+          },
+          "anchor_y": {
+            "title": "Anchor Y",
+            "type": "number"
+          },
+          "anchor_z": {
+            "title": "Anchor Z",
+            "type": "number"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "gateway_id": {
+            "title": "Gateway Id",
+            "type": "string"
+          },
+          "hide_outside_parcel": {
+            "title": "Hide Outside Parcel",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "parcel_id": {
+            "title": "Parcel Id",
+            "type": "string"
+          },
+          "region_corner": {
+            "title": "Region Corner",
+            "type": "string"
+          },
+          "region_name": {
+            "title": "Region Name",
+            "type": "string"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "gateway_id",
+          "scene_id",
+          "region_name",
+          "region_corner",
+          "parcel_id",
+          "anchor_x",
+          "anchor_y",
+          "anchor_z",
+          "hide_outside_parcel",
+          "enabled"
+        ],
+        "title": "BindingOut",
+        "type": "object"
+      },
+      "BindingUpdate": {
+        "properties": {
+          "anchor_x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor X"
+          },
+          "anchor_y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Y"
+          },
+          "anchor_z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anchor Z"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "hide_outside_parcel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hide Outside Parcel"
+          },
+          "parcel_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parcel Id"
+          },
+          "region_corner": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Corner"
+          },
+          "region_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Name"
+          }
+        },
+        "title": "BindingUpdate",
+        "type": "object"
+      },
+      "Body_import_scene_pack_api_v1_packs_import_post": {
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_scene_pack_api_v1_packs_import_post",
+        "type": "object"
+      },
+      "Body_repair_referenced_asset_api_v1_scenes__scene_id__assets_repair__asset_path__post": {
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_repair_referenced_asset_api_v1_scenes__scene_id__assets_repair__asset_path__post",
+        "type": "object"
+      },
+      "Body_upload_asset_api_v1_scenes__scene_id__assets__asset_path__put": {
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_asset_api_v1_scenes__scene_id__assets__asset_path__put",
+        "type": "object"
+      },
+      "Body_upload_glb_and_create_revision_api_v1_scenes__scene_id__glb_post": {
+        "properties": {
+          "file": {
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_glb_and_create_revision_api_v1_scenes__scene_id__glb_post",
+        "type": "object"
+      },
+      "Body_upload_terrain_and_water_revision_api_v1_scenes__scene_id__terrain_water_post": {
+        "properties": {
+          "grass_texture": {
+            "anyOf": [
+              {
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grass Texture"
+          },
+          "heightmap": {
+            "format": "binary",
+            "title": "Heightmap",
+            "type": "string"
+          },
+          "rock_texture": {
+            "anyOf": [
+              {
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rock Texture"
+          },
+          "sand_texture": {
+            "anyOf": [
+              {
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sand Texture"
+          },
+          "splatmap": {
+            "anyOf": [
+              {
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Splatmap"
+          }
+        },
+        "required": [
+          "heightmap"
+        ],
+        "title": "Body_upload_terrain_and_water_revision_api_v1_scenes__scene_id__terrain_water_post",
+        "type": "object"
+      },
+      "DeploymentCreate": {
+        "properties": {
+          "gateway_id": {
+            "title": "Gateway Id",
+            "type": "string"
+          },
+          "region_corner": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Region Corner",
+            "type": "string"
+          },
+          "region_name": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Region Name",
+            "type": "string"
+          },
+          "revision_number": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Number"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_id",
+          "gateway_id"
+        ],
+        "title": "DeploymentCreate",
+        "type": "object"
+      },
+      "DeploymentNodeMapping": {
+        "properties": {
+          "deployment_status": {
+            "default": "pending",
+            "title": "Deployment Status",
+            "type": "string"
+          },
+          "material_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Asset Id"
+          },
+          "mesh_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mesh Asset Id"
+          },
+          "sl_object_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sl Object Id"
+          },
+          "source_node_id": {
+            "title": "Source Node Id",
+            "type": "string"
+          },
+          "transform": {
+            "title": "Transform",
+            "type": "object"
+          }
+        },
+        "required": [
+          "source_node_id"
+        ],
+        "title": "DeploymentNodeMapping",
+        "type": "object"
+      },
+      "DeploymentOut": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deploy_progress": {
+            "title": "Deploy Progress",
+            "type": "integer"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "gateway_id": {
+            "title": "Gateway Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "node_mappings": {
+            "items": {
+              "$ref": "#/components/schemas/DeploymentNodeMapping"
+            },
+            "title": "Node Mappings",
+            "type": "array"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "region_corner": {
+            "title": "Region Corner",
+            "type": "string"
+          },
+          "region_name": {
+            "title": "Region Name",
+            "type": "string"
+          },
+          "revision_number": {
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "scene_title": {
+            "title": "Scene Title",
+            "type": "string"
+          },
+          "sl_object_count": {
+            "title": "Sl Object Count",
+            "type": "integer"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "upload_progress": {
+            "title": "Upload Progress",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "scene_id",
+          "scene_title",
+          "revision_number",
+          "gateway_id",
+          "region_name",
+          "region_corner",
+          "status",
+          "stage",
+          "upload_progress",
+          "deploy_progress",
+          "sl_object_count",
+          "node_mappings",
+          "error_message",
+          "created_at",
+          "updated_at",
+          "completed_at"
+        ],
+        "title": "DeploymentOut",
+        "type": "object"
+      },
+      "DeploymentProgressUpdate": {
+        "properties": {
+          "deploy_progress": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Deploy Progress",
+            "type": "integer"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "node_mappings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeploymentNodeMapping"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Mappings"
+          },
+          "sl_object_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sl Object Count",
+            "type": "integer"
+          },
+          "stage": {
+            "maxLength": 64,
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "pattern": "^(queued|downloading|parsing|uploading_meshes|uploading_materials|creating_objects|applying_transforms|completed|failed)$",
+            "title": "Status",
+            "type": "string"
+          },
+          "upload_progress": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Upload Progress",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "stage",
+          "upload_progress",
+          "deploy_progress"
+        ],
+        "title": "DeploymentProgressUpdate",
+        "type": "object"
+      },
+      "GatewayCreate": {
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "title": "GatewayCreate",
+        "type": "object"
+      },
+      "GatewayOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "revoked",
+          "created_at"
+        ],
+        "title": "GatewayOut",
+        "type": "object"
+      },
+      "GatewayStatusListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GatewayStatusOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "online_threshold_seconds": {
+            "title": "Online Threshold Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "online_threshold_seconds",
+          "items"
+        ],
+        "title": "GatewayStatusListOut",
+        "type": "object"
+      },
+      "GatewayStatusOut": {
+        "properties": {
+          "gateway_id": {
+            "title": "Gateway Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_binding_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Binding Id"
+          },
+          "last_layer_count": {
+            "default": 0,
+            "title": "Last Layer Count",
+            "type": "integer"
+          },
+          "last_region_corner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Region Corner"
+          },
+          "last_region_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Region Name"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "seconds_since_seen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Since Seen"
+          }
+        },
+        "required": [
+          "gateway_id",
+          "label",
+          "revoked",
+          "online"
+        ],
+        "title": "GatewayStatusOut",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "OwnerCredentialCreate": {
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Label",
+            "type": "string"
+          },
+          "owner_id": {
+            "maxLength": 128,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$",
+            "title": "Owner Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner_id"
+        ],
+        "title": "OwnerCredentialCreate",
+        "type": "object"
+      },
+      "OwnerCredentialOut": {
+        "properties": {
+          "api_key": {
+            "title": "Api Key",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "credential_id": {
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id",
+          "owner_id",
+          "api_key",
+          "created_at"
+        ],
+        "title": "OwnerCredentialOut",
+        "type": "object"
+      },
+      "OwnerCredentialRevokeOut": {
+        "properties": {
+          "credential_id": {
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "title": "Revoked At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id",
+          "revoked",
+          "revoked_at"
+        ],
+        "title": "OwnerCredentialRevokeOut",
+        "type": "object"
+      },
+      "PreviewBootstrap": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AssetGrantOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/RegionSceneLayerOut"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "manifest": {
+            "title": "Manifest",
+            "type": "object"
+          },
+          "region_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Name"
+          },
+          "revision_number": {
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_id",
+          "revision_number",
+          "title",
+          "manifest",
+          "assets"
+        ],
+        "title": "PreviewBootstrap",
+        "type": "object"
+      },
+      "RegionPresenceRequest": {
+        "properties": {
+          "avatar_id": {
+            "title": "Avatar Id",
+            "type": "string"
+          },
+          "gateway_owner_id": {
+            "title": "Gateway Owner Id",
+            "type": "string"
+          },
+          "region_corner": {
+            "title": "Region Corner",
+            "type": "string"
+          },
+          "region_name": {
+            "title": "Region Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "region_name",
+          "region_corner",
+          "gateway_owner_id",
+          "avatar_id"
+        ],
+        "title": "RegionPresenceRequest",
+        "type": "object"
+      },
+      "RegionPresenceResponse": {
+        "properties": {
+          "avatar_id": {
+            "title": "Avatar Id",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "avatar_id",
+          "url"
+        ],
+        "title": "RegionPresenceResponse",
+        "type": "object"
+      },
+      "RegionSceneLayerOut": {
+        "properties": {
+          "anchor_position": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Anchor Position",
+            "type": "array"
+          },
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/AssetGrantOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "binding_id": {
+            "title": "Binding Id",
+            "type": "integer"
+          },
+          "hide_outside_parcel": {
+            "title": "Hide Outside Parcel",
+            "type": "boolean"
+          },
+          "manifest": {
+            "title": "Manifest",
+            "type": "object"
+          },
+          "parcel_id": {
+            "title": "Parcel Id",
+            "type": "string"
+          },
+          "revision_number": {
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "binding_id",
+          "scene_id",
+          "title",
+          "revision_number",
+          "parcel_id",
+          "anchor_position",
+          "hide_outside_parcel",
+          "manifest",
+          "assets"
+        ],
+        "title": "RegionSceneLayerOut",
+        "type": "object"
+      },
+      "RevisionAssetChange": {
+        "properties": {
+          "from_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Sha256"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "to_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Sha256"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "RevisionAssetChange",
+        "type": "object"
+      },
+      "RevisionCompareOut": {
+        "properties": {
+          "assets_added": {
+            "items": {
+              "$ref": "#/components/schemas/RevisionAssetChange"
+            },
+            "title": "Assets Added",
+            "type": "array"
+          },
+          "assets_changed": {
+            "items": {
+              "$ref": "#/components/schemas/RevisionAssetChange"
+            },
+            "title": "Assets Changed",
+            "type": "array"
+          },
+          "assets_removed": {
+            "items": {
+              "$ref": "#/components/schemas/RevisionAssetChange"
+            },
+            "title": "Assets Removed",
+            "type": "array"
+          },
+          "from_revision": {
+            "title": "From Revision",
+            "type": "integer"
+          },
+          "manifest_changed_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Manifest Changed Paths",
+            "type": "array"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "to_revision": {
+            "title": "To Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scene_id",
+          "from_revision",
+          "to_revision",
+          "manifest_changed_paths",
+          "assets_added",
+          "assets_removed",
+          "assets_changed"
+        ],
+        "title": "RevisionCompareOut",
+        "type": "object"
+      },
+      "RevisionCreate": {
+        "properties": {
+          "manifest": {
+            "title": "Manifest",
+            "type": "object"
+          }
+        },
+        "required": [
+          "manifest"
+        ],
+        "title": "RevisionCreate",
+        "type": "object"
+      },
+      "RevisionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "manifest": {
+            "title": "Manifest",
+            "type": "object"
+          },
+          "revision_number": {
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scene_id",
+          "revision_number",
+          "manifest",
+          "created_at"
+        ],
+        "title": "RevisionOut",
+        "type": "object"
+      },
+      "SceneAssetInventoryOut": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/SceneAssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "current_revision": {
+            "title": "Current Revision",
+            "type": "integer"
+          },
+          "manifest_missing_metadata_assets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Manifest Missing Metadata Assets",
+            "type": "array"
+          },
+          "manifest_missing_revision_links": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Manifest Missing Revision Links",
+            "type": "array"
+          },
+          "manifest_references": {
+            "items": {
+              "$ref": "#/components/schemas/SceneManifestAssetReference"
+            },
+            "title": "Manifest References",
+            "type": "array"
+          },
+          "manifest_validation_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Validation Error"
+          },
+          "referenced_assets": {
+            "title": "Referenced Assets",
+            "type": "integer"
+          },
+          "scene_id": {
+            "title": "Scene Id",
+            "type": "string"
+          },
+          "total_assets": {
+            "title": "Total Assets",
+            "type": "integer"
+          },
+          "unreferenced_assets": {
+            "title": "Unreferenced Assets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scene_id",
+          "current_revision",
+          "total_assets",
+          "referenced_assets",
+          "unreferenced_assets",
+          "manifest_references",
+          "manifest_missing_revision_links",
+          "manifest_missing_metadata_assets",
+          "assets"
+        ],
+        "title": "SceneAssetInventoryOut",
+        "type": "object"
+      },
+      "SceneAssetOut": {
+        "properties": {
+          "current_revision_referenced": {
+            "title": "Current Revision Referenced",
+            "type": "boolean"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "referenced": {
+            "title": "Referenced",
+            "type": "boolean"
+          },
+          "referenced_by_revisions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Referenced By Revisions",
+            "type": "array"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "size_bytes",
+          "media_type",
+          "referenced_by_revisions",
+          "referenced",
+          "current_revision_referenced"
+        ],
+        "title": "SceneAssetOut",
+        "type": "object"
+      },
+      "SceneCreate": {
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Description",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "private",
+            "pattern": "^(private|unlisted|public)$",
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "SceneCreate",
+        "type": "object"
+      },
+      "SceneManifestAssetReference": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision_linked": {
+            "title": "Revision Linked",
+            "type": "boolean"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "upload_metadata_present": {
+            "title": "Upload Metadata Present",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "revision_linked",
+          "upload_metadata_present"
+        ],
+        "title": "SceneManifestAssetReference",
+        "type": "object"
+      },
+      "SceneOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_revision": {
+            "title": "Current Revision",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "source_scene_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Scene Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "title",
+          "description",
+          "visibility",
+          "status",
+          "current_revision",
+          "source_scene_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SceneOut",
+        "type": "object"
+      },
+      "ScenePackImportOut": {
+        "properties": {
+          "imported_assets": {
+            "title": "Imported Assets",
+            "type": "integer"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/RevisionOut"
+          },
+          "scene": {
+            "$ref": "#/components/schemas/SceneOut"
+          }
+        },
+        "required": [
+          "scene",
+          "revision",
+          "imported_assets"
+        ],
+        "title": "ScenePackImportOut",
+        "type": "object"
+      },
+      "SceneUpdate": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "pattern": "^(draft|published)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "pattern": "^(private|unlisted|public)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "title": "SceneUpdate",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "GatewayToken": {
+        "description": "SL region gateway credential.",
+        "in": "header",
+        "name": "X-InRealm-Gateway",
+        "type": "apiKey"
+      },
+      "OwnerApiKey": {
+        "description": "Owner API key.",
+        "in": "header",
+        "name": "X-API-Key",
+        "type": "apiKey"
+      },
+      "OwnerBearer": {
+        "bearerFormat": "opaque",
+        "description": "Owner API key supplied as a Bearer token.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "ProvisioningKey": {
+        "description": "Privileged provisioning credential; server-side use only.",
+        "in": "header",
+        "name": "X-InRealm-Provisioning-Key",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "title": "InRealm2 Cloud API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/": {
+      "get": {
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Root"
+      }
+    },
+    "/api/health": {
+      "get": {
+        "description": "Liveness only: confirms the API process can answer requests.",
+        "operationId": "health_live_api_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Health Live Api Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Live"
+      }
+    },
+    "/api/health/live": {
+      "get": {
+        "description": "Liveness only: confirms the API process can answer requests.",
+        "operationId": "health_live_api_health_live_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Health Live Api Health Live Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Live"
+      }
+    },
+    "/api/health/ready": {
+      "get": {
+        "description": "Readiness: verify the database and configured distributed limiter.",
+        "operationId": "health_ready_api_health_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Health Ready Api Health Ready Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "description": "A required readiness dependency is unavailable."
+          }
+        },
+        "summary": "Health Ready"
+      }
+    },
+    "/api/v1/admin/owners": {
+      "post": {
+        "operationId": "create_owner_credential_api_v1_admin_owners_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerCredentialCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerCredentialOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Invalid provisioning credential."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Owner provisioning is not configured."
+          }
+        },
+        "security": [
+          {
+            "ProvisioningKey": []
+          }
+        ],
+        "summary": "Create Owner Credential",
+        "tags": [
+          "owner provisioning"
+        ]
+      }
+    },
+    "/api/v1/admin/owners/{credential_id}/revoke": {
+      "post": {
+        "operationId": "revoke_owner_credential_api_v1_admin_owners__credential_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerCredentialRevokeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Invalid provisioning credential."
+          },
+          "404": {
+            "description": "Owner credential not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Owner provisioning is not configured."
+          }
+        },
+        "security": [
+          {
+            "ProvisioningKey": []
+          }
+        ],
+        "summary": "Revoke Owner Credential",
+        "tags": [
+          "owner provisioning"
+        ]
+      }
+    },
+    "/api/v1/bindings": {
+      "get": {
+        "operationId": "list_bindings_api_v1_bindings_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BindingOut"
+                  },
+                  "title": "Response List Bindings Api V1 Bindings Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "List Bindings",
+        "tags": [
+          "gateways"
+        ]
+      },
+      "post": {
+        "operationId": "create_binding_api_v1_bindings_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindingCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BindingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Gateway or Scene not found, or Gateway revoked."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Create Binding",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/api/v1/bindings/{binding_id}": {
+      "delete": {
+        "operationId": "delete_binding_api_v1_bindings__binding_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "title": "Binding Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Binding not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Delete Binding",
+        "tags": [
+          "gateways"
+        ]
+      },
+      "patch": {
+        "operationId": "update_binding_api_v1_bindings__binding_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "title": "Binding Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BindingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Binding not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Update Binding",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/api/v1/delivery/assets/{grant}": {
+      "get": {
+        "operationId": "deliver_asset_api_v1_delivery_assets__grant__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant",
+            "required": true,
+            "schema": {
+              "title": "Grant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Asset grant is invalid, expired, revoked, or no longer in scope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deliver Asset",
+        "tags": [
+          "preview"
+        ]
+      }
+    },
+    "/api/v1/deployments": {
+      "get": {
+        "operationId": "list_deployments_api_v1_deployments_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeploymentOut"
+                  },
+                  "title": "Response List Deployments Api V1 Deployments Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "List Deployments",
+        "tags": [
+          "deployments"
+        ]
+      },
+      "post": {
+        "description": "Queue a native SL deployment job for a published Scene revision.",
+        "operationId": "create_deployment_api_v1_deployments_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploymentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene, Revision, or Gateway not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Scene is not published."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Create Deployment",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/deployments/{deployment_id}/retry": {
+      "post": {
+        "operationId": "retry_deployment_api_v1_deployments__deployment_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Deployment not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Retry Deployment",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/gateways": {
+      "get": {
+        "operationId": "list_gateways_api_v1_gateways_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GatewayOut"
+                  },
+                  "title": "Response List Gateways Api V1 Gateways Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "List Gateways",
+        "tags": [
+          "gateways"
+        ]
+      },
+      "post": {
+        "operationId": "create_gateway_api_v1_gateways_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Create Gateway",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/api/v1/gateways/status": {
+      "get": {
+        "operationId": "get_gateways_status_api_v1_gateways_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "threshold_seconds",
+            "required": false,
+            "schema": {
+              "default": 15,
+              "maximum": 300,
+              "minimum": 3,
+              "title": "Threshold Seconds",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayStatusListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Get Gateways Status",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/api/v1/gateways/{gateway_id}/revoke": {
+      "post": {
+        "operationId": "revoke_gateway_api_v1_gateways__gateway_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Gateway not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Revoke Gateway",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/api/v1/gateways/{gateway_id}/rotate": {
+      "post": {
+        "description": "Rotate gateway credential in-place: old token stops working immediately, bindings stay intact.",
+        "operationId": "rotate_gateway_api_v1_gateways__gateway_id__rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Gateway not found or revoked."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Rotate Gateway",
+        "tags": [
+          "gateways"
+        ]
+      }
+    },
+    "/api/v1/packs/import": {
+      "post": {
+        "description": "Validate and import a .inrealm ZIP archive as a new draft Scene (never overwrites existing Scenes).",
+        "operationId": "import_scene_pack_api_v1_packs_import_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_scene_pack_api_v1_packs_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenePackImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "413": {
+            "description": "Scene Pack archive or asset exceeds configured size or quota limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Invalid Scene Pack archive or manifest."
+          },
+          "503": {
+            "description": "Scene Pack library is unavailable."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Import Scene Pack",
+        "tags": [
+          "scene-packs"
+        ]
+      }
+    },
+    "/api/v1/preview/{ticket}": {
+      "get": {
+        "operationId": "preview_bootstrap_api_v1_preview__ticket__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "title": "Ticket",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Region Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewBootstrap"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Ticket, Gateway, Scene, or revision is invalid or unavailable."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Bootstrap",
+        "tags": [
+          "preview"
+        ]
+      }
+    },
+    "/api/v1/public/region-scenes": {
+      "get": {
+        "description": "Public read-only endpoint returning enabled, published InRealm Mode layers for a Region (no token required).",
+        "operationId": "list_public_region_scenes_api_v1_public_region_scenes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "region_name",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Region Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region_corner",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Region Corner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Public Region Scenes",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/api/v1/scenes": {
+      "get": {
+        "operationId": "list_scenes_api_v1_scenes_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SceneOut"
+                  },
+                  "title": "Response List Scenes Api V1 Scenes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "List Scenes",
+        "tags": [
+          "scenes"
+        ]
+      },
+      "post": {
+        "operationId": "create_scene_api_v1_scenes_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Create Scene",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}": {
+      "delete": {
+        "description": "Delete an owned draft/unreferenced Scene. Blocks deletion if enabled RegionBindings still point to it.",
+        "operationId": "delete_scene_api_v1_scenes__scene_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "409": {
+            "description": "Active Region Bindings prevent deletion."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Delete Scene",
+        "tags": [
+          "scenes"
+        ]
+      },
+      "get": {
+        "operationId": "get_scene_api_v1_scenes__scene_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Get Scene",
+        "tags": [
+          "scenes"
+        ]
+      },
+      "patch": {
+        "operationId": "update_scene_api_v1_scenes__scene_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Update Scene",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/assets": {
+      "get": {
+        "description": "List uploaded assets and immutable revision references for one owned Scene.",
+        "operationId": "list_scene_assets_api_v1_scenes__scene_id__assets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneAssetInventoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication required"
+          },
+          "404": {
+            "description": "Scene not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "List Scene Assets",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/assets/integrity-audit": {
+      "post": {
+        "description": "Read-only, bounded verification of this owner's Scene-referenced blobs.",
+        "operationId": "audit_scene_asset_integrity_api_v1_scenes__scene_id__assets_integrity_audit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetIntegrityAuditIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetIntegrityAuditOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Scene asset integrity audit rate limit exceeded."
+          },
+          "503": {
+            "description": "Distributed rate limiting or object storage is unavailable."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Audit Scene Asset Integrity",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/assets/repair/{asset_path}": {
+      "post": {
+        "description": "Restore a missing/corrupt content-addressed object from an exact immutable revision reference.",
+        "operationId": "repair_referenced_asset_api_v1_scenes__scene_id__assets_repair__asset_path__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_path",
+            "required": true,
+            "schema": {
+              "title": "Asset Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_number",
+            "required": true,
+            "schema": {
+              "title": "Revision Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "title": "Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_repair_referenced_asset_api_v1_scenes__scene_id__assets_repair__asset_path__post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetRepairOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid asset path"
+          },
+          "401": {
+            "description": "Owner authentication required"
+          },
+          "404": {
+            "description": "Scene or immutable revision asset reference not found"
+          },
+          "413": {
+            "description": "Uploaded asset exceeds the configured size limit"
+          },
+          "422": {
+            "description": "Invalid digest or uploaded bytes do not match immutable revision metadata"
+          },
+          "429": {
+            "description": "Owner/Scene repair rate limit exceeded"
+          },
+          "503": {
+            "description": "Storage could not write or verify the restored object"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Repair Referenced Asset",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/assets/{asset_path}": {
+      "put": {
+        "operationId": "upload_asset_api_v1_scenes__scene_id__assets__asset_path__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_path",
+            "required": true,
+            "schema": {
+              "title": "Asset Path",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_asset_api_v1_scenes__scene_id__assets__asset_path__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Upload Asset Api V1 Scenes  Scene Id  Assets  Asset Path  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Asset path or media type is invalid."
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "413": {
+            "description": "Asset exceeds the configured upload or owner quota limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "A required upload or digest-lock service is unavailable."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Upload Asset",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/duplicate": {
+      "post": {
+        "operationId": "duplicate_scene_api_v1_scenes__scene_id__duplicate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Duplicate Scene",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/glb": {
+      "post": {
+        "description": "Upload a self-contained GLB 2.0 scene source file and immediately create a new immutable Revision.",
+        "operationId": "upload_glb_and_create_revision_api_v1_scenes__scene_id__glb_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_glb_and_create_revision_api_v1_scenes__scene_id__glb_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "409": {
+            "description": "Scene revision changed; reload and retry."
+          },
+          "413": {
+            "description": "GLB exceeds configured size or quota limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Invalid GLB 2.0 payload."
+          },
+          "503": {
+            "description": "Scene Pack validator is unavailable."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Upload Glb And Create Revision",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/pack": {
+      "get": {
+        "description": "Export an owned Scene revision as a self-contained .inrealm ZIP archive.",
+        "operationId": "export_scene_pack_api_v1_scenes__scene_id__pack_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_number",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene or revision not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Scene has no valid revision or referenced asset is missing."
+          },
+          "503": {
+            "description": "Scene Pack library is unavailable."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Export Scene Pack",
+        "tags": [
+          "scene-packs"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/revisions": {
+      "get": {
+        "operationId": "list_revisions_api_v1_scenes__scene_id__revisions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RevisionOut"
+                  },
+                  "title": "Response List Revisions Api V1 Scenes  Scene Id  Revisions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "List Revisions",
+        "tags": [
+          "scenes"
+        ]
+      },
+      "post": {
+        "operationId": "create_revision_api_v1_scenes__scene_id__revisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "409": {
+            "description": "Scene revision changed; reload and retry."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Manifest or referenced asset validation failed."
+          },
+          "503": {
+            "description": "Scene Pack validator or digest-lock service is unavailable."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Create Revision",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/revisions/{from_revision}/compare/{to_revision}": {
+      "get": {
+        "operationId": "compare_revisions_api_v1_scenes__scene_id__revisions__from_revision__compare__to_revision__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "from_revision",
+            "required": true,
+            "schema": {
+              "title": "From Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "to_revision",
+            "required": true,
+            "schema": {
+              "title": "To Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionCompareOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene or revision not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Two distinct positive revision numbers are required."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Compare Revisions",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/revisions/{revision_number}": {
+      "get": {
+        "operationId": "get_revision_api_v1_scenes__scene_id__revisions__revision_number__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_number",
+            "required": true,
+            "schema": {
+              "title": "Revision Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene or revision not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Get Revision",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/revisions/{revision_number}/restore": {
+      "post": {
+        "operationId": "restore_revision_api_v1_scenes__scene_id__revisions__revision_number__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_number",
+            "required": true,
+            "schema": {
+              "title": "Revision Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene or revision not found."
+          },
+          "409": {
+            "description": "Scene revision changed; reload and retry."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Historical manifest or asset snapshot is invalid or unavailable."
+          },
+          "503": {
+            "description": "Scene Pack validator or digest-lock service is unavailable."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Restore Revision",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/scenes/{scene_id}/terrain-water": {
+      "post": {
+        "description": "Upload a heightmap, optional RGB splatmap, optional Sand/Grass/Rock diffuse textures, and water/weather config to create a Scene Pack v2 Revision.",
+        "operationId": "upload_terrain_and_water_revision_api_v1_scenes__scene_id__terrain_water_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scene_id",
+            "required": true,
+            "schema": {
+              "title": "Scene Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size_x",
+            "required": false,
+            "schema": {
+              "default": 128.0,
+              "title": "Size X",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size_y",
+            "required": false,
+            "schema": {
+              "default": 128.0,
+              "title": "Size Y",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_height",
+            "required": false,
+            "schema": {
+              "default": -4.0,
+              "title": "Min Height",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_height",
+            "required": false,
+            "schema": {
+              "default": 28.0,
+              "title": "Max Height",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "water_level",
+            "required": false,
+            "schema": {
+              "default": 0.0,
+              "title": "Water Level",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wave_amplitude",
+            "required": false,
+            "schema": {
+              "default": 0.15,
+              "title": "Wave Amplitude",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "weather",
+            "required": false,
+            "schema": {
+              "default": "clear",
+              "title": "Weather",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "weather_intensity",
+            "required": false,
+            "schema": {
+              "default": 0.0,
+              "title": "Weather Intensity",
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_terrain_and_water_revision_api_v1_scenes__scene_id__terrain_water_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Owner authentication failed."
+          },
+          "404": {
+            "description": "Scene not found."
+          },
+          "409": {
+            "description": "Scene revision changed; reload and retry."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Invalid PNG heightmap or splatmap payload."
+          }
+        },
+        "security": [
+          {
+            "OwnerApiKey": []
+          },
+          {
+            "OwnerBearer": []
+          }
+        ],
+        "summary": "Upload Terrain And Water Revision",
+        "tags": [
+          "scenes"
+        ]
+      }
+    },
+    "/api/v1/sl/anchor-command": {
+      "post": {
+        "description": "Update a bound Scene's anchor_z from an authorized SL chat command.",
+        "operationId": "apply_anchor_command_api_v1_sl_anchor_command_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnchorCommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnchorCommandResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "GatewayToken": []
+          }
+        ],
+        "summary": "Apply Anchor Command",
+        "tags": [
+          "secondlife"
+        ]
+      }
+    },
+    "/api/v1/sl/deployments/claim": {
+      "post": {
+        "description": "Called by SL Hybrid Viewer Agent to claim the oldest queued deployment for this gateway.",
+        "operationId": "claim_next_deployment_api_v1_sl_deployments_claim_post",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentDeploymentClaimOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Claim Next Deployment Api V1 Sl Deployments Claim Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Gateway authentication failed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "GatewayToken": []
+          }
+        ],
+        "summary": "Claim Next Deployment",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/sl/deployments/{deployment_id}/progress": {
+      "post": {
+        "description": "Called by SL Hybrid Viewer Agent to report real-time upload/deploy stages and SL object mappings.",
+        "operationId": "report_deployment_progress_api_v1_sl_deployments__deployment_id__progress_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploymentProgressUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Gateway authentication failed."
+          },
+          "404": {
+            "description": "Deployment not found."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "GatewayToken": []
+          }
+        ],
+        "summary": "Report Deployment Progress",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/sl/region-presence": {
+      "post": {
+        "operationId": "region_presence_api_v1_sl_region_presence_post",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionPresenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegionPresenceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Gateway authentication failed."
+          },
+          "404": {
+            "description": "No eligible published Scene mapping exists."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Gateway or avatar rate limit exceeded."
+          },
+          "503": {
+            "description": "Distributed rate limiting service is unavailable."
+          }
+        },
+        "security": [
+          {
+            "GatewayToken": []
+          }
+        ],
+        "summary": "Region Presence",
+        "tags": [
+          "secondlife"
+        ]
+      }
+    },
+    "/api/v1/sl/region-scenes": {
+      "get": {
+        "description": "Return all enabled, published InRealm Mode layers (Terrain + Water + Parcel Isolation rules) for this Region.",
+        "operationId": "list_region_scenes_api_v1_sl_region_scenes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "region_name",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Region Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "region_corner",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Region Corner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "GatewayToken": []
+          }
+        ],
+        "summary": "List Region Scenes",
+        "tags": [
+          "secondlife"
+        ]
+      }
+    }
+  }
+}

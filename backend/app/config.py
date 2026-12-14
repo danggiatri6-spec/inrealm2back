@@ -1,0 +1,139 @@
+"""Runtime configuration for InRealm2 Cloud."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = Path(os.getenv("INREALM_DATA_DIR", ROOT / "data"))
+STORAGE_DIR = DATA_DIR / "storage"
+DB_PATH = DATA_DIR / "inrealm2.db"
+
+APP_ENV = os.getenv("INREALM_ENV", "development").strip().lower()
+OWNER_API_KEY = os.getenv("INREALM_OWNER_API_KEY")
+if APP_ENV != "production" and not OWNER_API_KEY:
+    OWNER_API_KEY = "dev-owner-key-change-me"
+
+PROVISIONING_KEY = os.getenv("INREALM_PROVISIONING_KEY")
+if APP_ENV == "production" and not PROVISIONING_KEY:
+    raise RuntimeError("INREALM_PROVISIONING_KEY must be set in production")
+if APP_ENV == "production" and len(PROVISIONING_KEY) < 32:
+    raise RuntimeError("INREALM_PROVISIONING_KEY must contain at least 32 characters")
+
+REDIS_URL = os.getenv("INREALM_REDIS_URL")
+if APP_ENV == "production" and not REDIS_URL:
+    raise RuntimeError("INREALM_REDIS_URL must be set in production")
+if APP_ENV == "production" and not REDIS_URL.startswith("rediss://"):
+    raise RuntimeError("Production Redis connections must use rediss:// TLS")
+
+DATABASE_URL = os.getenv("INREALM_DATABASE_URL") or f"sqlite:///{DB_PATH}"
+if APP_ENV == "production" and not os.getenv("INREALM_DATABASE_URL"):
+    raise RuntimeError("INREALM_DATABASE_URL must be set in production")
+if APP_ENV == "production" and not DATABASE_URL.startswith("postgresql+psycopg://"):
+    raise RuntimeError("Production database must use the PostgreSQL psycopg driver")
+if APP_ENV == "production":
+    ssl_modes = parse_qs(urlsplit(DATABASE_URL).query).get("sslmode", [])
+    if not ssl_modes or ssl_modes[-1].lower() not in {"require", "verify-ca", "verify-full"}:
+        raise RuntimeError("Production PostgreSQL URL must use sslmode=require, verify-ca, or verify-full")
+
+PUBLIC_BASE_URL = os.getenv("INREALM_PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+PUBLIC_VIEWER_BASE_URL = os.getenv(
+    "INREALM_VIEWER_BASE_URL",
+    "http://127.0.0.1:3000",
+).rstrip("/")
+
+
+def _require_https_origin(value: str, setting: str) -> None:
+    """Require a bare HTTPS origin for URLs used to construct public links."""
+    try:
+        parsed = urlsplit(value)
+        # Accessing .port also validates malformed/out-of-range port values.
+        _ = parsed.port
+    except ValueError as exc:
+        raise RuntimeError(f"{setting} must be a valid HTTPS origin") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise RuntimeError(f"{setting} must be a bare HTTPS origin without credentials, path, query, or fragment")
+
+
+def _require_https_cors_origin(value: str) -> None:
+    """CORS Origin values are scheme + authority only; paths are never valid."""
+    try:
+        parsed = urlsplit(value)
+        _ = parsed.port
+    except ValueError as exc:
+        raise RuntimeError("INREALM_CORS_ORIGINS must contain valid HTTPS origins") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise RuntimeError("INREALM_CORS_ORIGINS must contain exact HTTPS origins without credentials, paths, queries, or fragments")
+
+if APP_ENV == "production":
+    if not os.getenv("INREALM_PUBLIC_BASE_URL") or not os.getenv("INREALM_VIEWER_BASE_URL"):
+        raise RuntimeError(
+            "INREALM_PUBLIC_BASE_URL and INREALM_VIEWER_BASE_URL must be explicitly set in production"
+        )
+    _require_https_origin(PUBLIC_BASE_URL, "INREALM_PUBLIC_BASE_URL")
+    _require_https_origin(PUBLIC_VIEWER_BASE_URL, "INREALM_VIEWER_BASE_URL")
+
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "INREALM_CORS_ORIGINS",
+        "http://127.0.0.1:3000,http://localhost:3000",
+    ).split(",")
+    if origin.strip()
+]
+if APP_ENV == "production":
+    if not os.getenv("INREALM_CORS_ORIGINS") or not CORS_ALLOWED_ORIGINS:
+        raise RuntimeError("INREALM_CORS_ORIGINS must be explicitly set in production")
+    for origin in CORS_ALLOWED_ORIGINS:
+        _require_https_cors_origin(origin)
+
+PREVIEW_TICKET_TTL = int(os.getenv("INREALM_PREVIEW_TICKET_TTL", "300"))
+ASSET_GRANT_TTL = int(os.getenv("INREALM_ASSET_GRANT_TTL", "300"))
+# Gateway aggregate ceiling and per-avatar ceiling are enforced together.
+REGION_PRESENCE_RATE_PER_MINUTE = int(os.getenv("INREALM_PRESENCE_RATE", "300"))
+REGION_PRESENCE_AVATAR_RATE_PER_MINUTE = int(os.getenv("INREALM_PRESENCE_AVATAR_RATE", "30"))
+MAX_ASSET_BYTES = 64 * 1024 * 1024
+DB_POOL_SIZE = int(os.getenv("INREALM_DB_POOL_SIZE", "5"))
+DB_MAX_OVERFLOW = int(os.getenv("INREALM_DB_MAX_OVERFLOW", "5"))
+DB_POOL_TIMEOUT = float(os.getenv("INREALM_DB_POOL_TIMEOUT", "30"))
+DB_POOL_RECYCLE = int(os.getenv("INREALM_DB_POOL_RECYCLE", "1800"))
+if DB_POOL_SIZE < 1 or DB_MAX_OVERFLOW < 0 or DB_POOL_TIMEOUT <= 0 or DB_POOL_RECYCLE < 0:
+    raise RuntimeError("Database pool settings must be positive (overflow/recycle may be zero)")
+OWNER_STORAGE_QUOTA_BYTES = int(os.getenv("INREALM_OWNER_STORAGE_QUOTA_BYTES", str(10 * 1024 * 1024 * 1024)))
+if OWNER_STORAGE_QUOTA_BYTES <= 0:
+    raise RuntimeError("INREALM_OWNER_STORAGE_QUOTA_BYTES must be positive")
+STORAGE_BACKEND = os.getenv("INREALM_STORAGE_BACKEND", "local").strip().lower()
+S3_BUCKET = os.getenv("INREALM_S3_BUCKET")
+S3_REGION = os.getenv("INREALM_S3_REGION", "us-east-1")
+S3_ENDPOINT_URL = os.getenv("INREALM_S3_ENDPOINT_URL")
+S3_PREFIX = os.getenv("INREALM_S3_PREFIX", "inrealm2/assets").strip("/")
+
+if STORAGE_BACKEND not in {"local", "s3"}:
+    raise RuntimeError("INREALM_STORAGE_BACKEND must be either local or s3")
+if APP_ENV == "production":
+    if STORAGE_BACKEND != "s3":
+        raise RuntimeError("Production storage must use the private S3-compatible object store")
+    if not S3_BUCKET:
+        raise RuntimeError("INREALM_S3_BUCKET must be set when S3 storage is enabled")
+    if S3_ENDPOINT_URL and not S3_ENDPOINT_URL.startswith("https://"):
+        raise RuntimeError("Production S3-compatible endpoints must use HTTPS")
+
+STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR.mkdir(parents=True, exist_ok=True)

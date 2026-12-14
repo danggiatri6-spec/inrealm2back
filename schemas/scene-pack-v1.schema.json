@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://inrealm.example/schemas/scene-pack-v1.schema.json",
+  "title": "InRealm2 Scene Pack Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "formatVersion",
+    "scene",
+    "content"
+  ],
+  "properties": {
+    "format": {
+      "const": "inrealm-scene-pack"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "sourceSceneId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "content": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "image"
+          ],
+          "properties": {
+            "type": {
+              "const": "equirectangular"
+            },
+            "image": {
+              "$ref": "#/$defs/environmentImagePath"
+            },
+            "rotationDegrees": {
+              "type": "number",
+              "minimum": -360000,
+              "maximum": 360000,
+              "default": 0
+            },
+            "exposure": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 64,
+              "default": 1
+            }
+          }
+        },
+        "models": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "asset"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "asset": {
+                "$ref": "#/$defs/modelAssetPath"
+              },
+              "position": {
+                "$ref": "#/$defs/vector3",
+                "default": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "rotation": {
+                "$ref": "#/$defs/quaternion",
+                "default": [
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              },
+              "scale": {
+                "$ref": "#/$defs/vector3",
+                "default": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            }
+          }
+        },
+        "thumbnail": {
+          "$ref": "#/$defs/thumbnailPath"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "environment"
+          ]
+        },
+        {
+          "required": [
+            "models"
+          ]
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "vector3": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "quaternion": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "relativeAssetPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*://)[A-Za-z0-9._/-]+$"
+    },
+    "modelAssetPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^assets/models/(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._/-]+\\.(gltf|glb)$"
+    },
+    "environmentImagePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^assets/environment/(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._/-]+\\.(jpg|jpeg|png|webp)$"
+    },
+    "thumbnailPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^thumbnails/(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._/-]+$"
+    }
+  }
+}

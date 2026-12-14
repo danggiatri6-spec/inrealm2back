@@ -1,0 +1,254 @@
+"""ORM models matching the shared data contract."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    BigInteger,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class OwnerCredential(Base):
+    """A separately revocable API credential belonging to one InRealm owner."""
+
+    __tablename__ = "owner_credentials"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    label: Mapped[str] = mapped_column(String(160), default="")
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Scene(Base):
+    __tablename__ = "scenes"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    visibility: Mapped[str] = mapped_column(String(32), default="private")  # private|unlisted|public
+    status: Mapped[str] = mapped_column(String(32), default="draft")  # draft|published
+    current_revision: Mapped[int] = mapped_column(Integer, default=0)
+    source_scene_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    revisions: Mapped[list[SceneRevision]] = relationship(back_populates="scene", cascade="all, delete-orphan")
+    assets: Mapped[list[Asset]] = relationship(back_populates="scene", cascade="all, delete-orphan")
+    bindings: Mapped[list[RegionBinding]] = relationship(back_populates="scene", cascade="all, delete-orphan")
+
+
+class SceneRevision(Base):
+    __tablename__ = "scene_revisions"
+    __table_args__ = (UniqueConstraint("scene_id", "revision_number", name="uq_scene_revision"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scene_id: Mapped[str] = mapped_column(ForeignKey("scenes.id"), index=True)
+    revision_number: Mapped[int] = mapped_column(Integer)
+    manifest_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    scene: Mapped[Scene] = relationship(back_populates="revisions")
+    asset_links: Mapped[list[RevisionAsset]] = relationship(back_populates="revision", cascade="all, delete-orphan")
+
+
+class Asset(Base):
+    """Content-addressed asset belonging to a Scene (logical path is mutable across revisions)."""
+
+    __tablename__ = "assets"
+    __table_args__ = (UniqueConstraint("scene_id", "asset_path", "sha256", name="uq_scene_path_sha"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scene_id: Mapped[str] = mapped_column(ForeignKey("scenes.id"), index=True)
+    asset_path: Mapped[str] = mapped_column(String(512))
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    media_type: Mapped[str] = mapped_column(String(128), default="application/octet-stream")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    scene: Mapped[Scene] = relationship(back_populates="assets")
+
+
+class RevisionAsset(Base):
+    """Immutable snapshot of which digest a revision used for a path."""
+
+    __tablename__ = "revision_assets"
+    __table_args__ = (UniqueConstraint("revision_id", "asset_path", name="uq_rev_path"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    revision_id: Mapped[int] = mapped_column(ForeignKey("scene_revisions.id"), index=True)
+    asset_path: Mapped[str] = mapped_column(String(512))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    media_type: Mapped[str] = mapped_column(String(128))
+
+    revision: Mapped[SceneRevision] = relationship(back_populates="asset_links")
+
+
+class GatewayCredential(Base):
+    __tablename__ = "gateway_credentials"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # gateway_id
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True)
+    label: Mapped[str] = mapped_column(String(160), default="")
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_region_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_region_corner: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_binding_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_layer_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    bindings: Mapped[list[RegionBinding]] = relationship(back_populates="gateway")
+
+
+class RegionBinding(Base):
+    __tablename__ = "region_bindings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    gateway_id: Mapped[str] = mapped_column(ForeignKey("gateway_credentials.id"), index=True)
+    scene_id: Mapped[str] = mapped_column(ForeignKey("scenes.id"), index=True)
+    region_name: Mapped[str] = mapped_column(String(128), default="")
+    region_corner: Mapped[str] = mapped_column(String(128), default="")
+    parcel_id: Mapped[str] = mapped_column(String(128), default="")
+    anchor_x: Mapped[float] = mapped_column(default=0.0)
+    anchor_y: Mapped[float] = mapped_column(default=0.0)
+    anchor_z: Mapped[float] = mapped_column(default=0.0)
+    layer_radius_z: Mapped[float] = mapped_column(default=30.0)
+    audio_stream_url: Mapped[str] = mapped_column(String(1024), default="")
+    env_settings_json: Mapped[str] = mapped_column(Text, default="{}")
+    hide_outside_parcel: Mapped[bool] = mapped_column(Boolean, default=True)
+    ocean_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    ground_type: Mapped[str] = mapped_column(String(32), default="ocean")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    gateway: Mapped[GatewayCredential] = relationship(back_populates="bindings")
+    scene: Mapped[Scene] = relationship(back_populates="bindings")
+
+
+class PreviewTicket(Base):
+    __tablename__ = "preview_tickets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # opaque ticket id
+    ticket_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    scene_id: Mapped[str] = mapped_column(String(128), index=True)
+    revision_number: Mapped[int] = mapped_column(Integer)
+    # SHA-256 of the external SL avatar UUID; raw visitor identifiers are not retained.
+    avatar_id: Mapped[str] = mapped_column(String(64), index=True)
+    gateway_id: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    redeemed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AssetGrant(Base):
+    """Short-lived grant for a single asset path+sha."""
+
+    __tablename__ = "asset_grants"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    grant_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    scene_id: Mapped[str] = mapped_column(String(128))
+    revision_number: Mapped[int] = mapped_column(Integer)
+    asset_path: Mapped[str] = mapped_column(String(512))
+    sha256: Mapped[str] = mapped_column(String(64))
+    gateway_id: Mapped[str] = mapped_column(String(64), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class OwnerStorageUsage(Base):
+    """Per-owner logical storage quota and usage counter."""
+
+    __tablename__ = "owner_storage_usage"
+
+    owner_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    used_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    quota_bytes: Mapped[int] = mapped_column(BigInteger)
+
+
+class OwnerAssetBlob(Base):
+    """Unique content digests charged once to each owner."""
+
+    __tablename__ = "owner_asset_blobs"
+
+    owner_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+
+class BlobUploadIntent(Base):
+    """Durable record of an in-flight content-addressed object write.
+
+    The intent is committed before storage I/O so a process crash can be
+    diagnosed without guessing whether an unreferenced blob is safe to delete.
+    """
+
+    __tablename__ = "blob_upload_intents"
+    __table_args__ = (
+        # Keep the state machine constrained even when writes bypass the ORM.
+        CheckConstraint(
+            "state IN ('pending', 'stored', 'committed', 'failed')",
+            name="ck_blob_upload_intent_state",
+        ),
+        CheckConstraint(
+            "size_bytes >= 0",
+            name="ck_blob_upload_intent_size_nonnegative",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    scene_id: Mapped[str] = mapped_column(String(128), index=True)
+    asset_path: Mapped[str] = mapped_column(String(512))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    media_type: Mapped[str] = mapped_column(String(128))
+    state: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+class SceneDeployment(Base):
+    """Tracks an automated SL native deployment job executed by a Hybrid Viewer Agent."""
+
+    __tablename__ = "scene_deployments"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    scene_id: Mapped[str] = mapped_column(ForeignKey("scenes.id"), index=True)
+    revision_number: Mapped[int] = mapped_column(Integer)
+    gateway_id: Mapped[str] = mapped_column(ForeignKey("gateway_credentials.id"), index=True)
+    region_name: Mapped[str] = mapped_column(String(128), default="")
+    region_corner: Mapped[str] = mapped_column(String(128), default="")
+    # queued | downloading | parsing | uploading_meshes | uploading_materials | creating_objects | applying_transforms | completed | failed
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    stage: Mapped[str] = mapped_column(String(64), default="queued")
+    upload_progress: Mapped[int] = mapped_column(Integer, default=0)
+    deploy_progress: Mapped[int] = mapped_column(Integer, default=0)
+    sl_object_count: Mapped[int] = mapped_column(Integer, default=0)
+    node_mappings_json: Mapped[str] = mapped_column(Text, default="[]")
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
