@@ -134,17 +134,34 @@ class RegionBinding(Base):
     anchor_x: Mapped[float] = mapped_column(default=0.0)
     anchor_y: Mapped[float] = mapped_column(default=0.0)
     anchor_z: Mapped[float] = mapped_column(default=0.0)
-    layer_radius_z: Mapped[float] = mapped_column(default=30.0)
-    audio_stream_url: Mapped[str] = mapped_column(String(1024), default="")
-    env_settings_json: Mapped[str] = mapped_column(Text, default="{}")
     hide_outside_parcel: Mapped[bool] = mapped_column(Boolean, default=True)
-    ocean_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    ground_type: Mapped[str] = mapped_column(String(32), default="ocean")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    active_rezzer_scene: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     gateway: Mapped[GatewayCredential] = relationship(back_populates="bindings")
     scene: Mapped[Scene] = relationship(back_populates="bindings")
+    rezzer_presets: Mapped[list[RezzerScenePreset]] = relationship(
+        back_populates="binding",
+        cascade="all, delete-orphan",
+    )
+
+
+class RezzerScenePreset(Base):
+    __tablename__ = "rezzer_scene_presets"
+    __table_args__ = (
+        UniqueConstraint("binding_id", "rezzer_scene_name", name="uq_binding_rezzer_scene"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    binding_id: Mapped[int] = mapped_column(ForeignKey("region_bindings.id", ondelete="CASCADE"), index=True)
+    rezzer_scene_name: Mapped[str] = mapped_column(String(128))
+    inrealm_scene_id: Mapped[str] = mapped_column(ForeignKey("scenes.id"), index=True)
+    label: Mapped[str] = mapped_column(String(160), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    binding: Mapped[RegionBinding] = relationship(back_populates="rezzer_presets")
 
 
 class PreviewTicket(Base):

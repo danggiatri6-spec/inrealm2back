@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 from .. import storage
 from ..config import ASSET_GRANT_TTL, PUBLIC_BASE_URL
 from ..database import get_db
-from ..models import AssetGrant, GatewayCredential, PreviewTicket, RegionBinding, RevisionAsset, Scene, SceneRevision
-from ..schemas import AssetGrantOut, PreviewBootstrap, RegionSceneLayerOut
+from ..models import AssetGrant, GatewayCredential, PreviewTicket, RevisionAsset, Scene, SceneRevision
+from ..schemas import AssetGrantOut, PreviewBootstrap
 from ..security import hash_token, new_opaque_id
 
 router = APIRouter(tags=["preview"])
@@ -36,47 +36,8 @@ def _resolve_ticket(raw_ticket: str, db: Session) -> PreviewTicket:
     return ticket
 
 
-def _issue_revision_grants(
-    db: Session,
-    *,
-    scene_id: str,
-    revision_id: int,
-    revision_number: int,
-    gateway_id: str,
-) -> list[AssetGrantOut]:
-    links = db.query(RevisionAsset).filter(RevisionAsset.revision_id == revision_id).all()
-    assets: list[AssetGrantOut] = []
-    for link in links:
-        raw_grant = new_opaque_id("gr_", 20)
-        db.add(
-            AssetGrant(
-                id=new_opaque_id("ag_"),
-                grant_hash=hash_token(raw_grant),
-                scene_id=scene_id,
-                revision_number=revision_number,
-                asset_path=link.asset_path,
-                sha256=link.sha256,
-                gateway_id=gateway_id,
-                expires_at=datetime.now(timezone.utc) + timedelta(seconds=ASSET_GRANT_TTL),
-            )
-        )
-        assets.append(
-            AssetGrantOut(
-                path=link.asset_path,
-                sha256=link.sha256,
-                url=f"{PUBLIC_BASE_URL}/api/v1/delivery/assets/{raw_grant}",
-                media_type=link.media_type,
-            )
-        )
-    return assets
-
-
 @router.get("/api/v1/preview/{ticket}", response_model=PreviewBootstrap)
-def preview_bootstrap(
-    ticket: str,
-    region_name: str | None = None,
-    db: Session = Depends(get_db),
-) -> PreviewBootstrap:
+def preview_bootstrap(ticket: str, db: Session = Depends(get_db)) -> PreviewBootstrap:
     pt = _resolve_ticket(ticket, db)
     gateway = db.query(GatewayCredential).filter(
         GatewayCredential.id == pt.gateway_id, GatewayCredential.revoked.is_(False)
@@ -103,84 +64,30 @@ def preview_bootstrap(
     if not rev:
         raise HTTPException(status_code=404, detail="Revision not found")
 
-    assets = _issue_revision_grants(
-        db,
-        scene_id=pt.scene_id,
-        revision_id=rev.id,
-        revision_number=pt.revision_number,
-        gateway_id=pt.gateway_id,
-    )
-
-    # Aggregate all enabled bound layers in the same region (e.g. ground + sky islands)
-    target_region = (region_name or "").strip()
-    if not target_region:
-        ticket_binding = (
-            db.query(RegionBinding)
-            .filter(
-                RegionBinding.gateway_id == pt.gateway_id,
-                RegionBinding.scene_id == pt.scene_id,
-                RegionBinding.enabled.is_(True),
+    links = db.query(RevisionAsset).filter(RevisionAsset.revision_id == rev.id).all()
+    assets: list[AssetGrantOut] = []
+    for link in links:
+        raw_grant = new_opaque_id("gr_", 20)
+        db.add(
+            AssetGrant(
+                id=new_opaque_id("ag_"),
+                grant_hash=hash_token(raw_grant),
+                scene_id=pt.scene_id,
+                revision_number=pt.revision_number,
+                asset_path=link.asset_path,
+                sha256=link.sha256,
+                gateway_id=pt.gateway_id,
+                expires_at=datetime.now(timezone.utc) + timedelta(seconds=ASSET_GRANT_TTL),
             )
-            .order_by(RegionBinding.anchor_z.asc(), RegionBinding.id.asc())
-            .first()
         )
-        if ticket_binding and ticket_binding.region_name:
-            target_region = ticket_binding.region_name.strip()
-
-    layers: list[RegionSceneLayerOut] = []
-    if target_region:
-        region_bindings = (
-            db.query(RegionBinding)
-            .join(Scene, Scene.id == RegionBinding.scene_id)
-            .filter(
-                RegionBinding.gateway_id == pt.gateway_id,
-                RegionBinding.region_name == target_region,
-                RegionBinding.enabled.is_(True),
-                Scene.status == "published",
-                Scene.visibility.in_({"unlisted", "public"}),
+        assets.append(
+            AssetGrantOut(
+                path=link.asset_path,
+                sha256=link.sha256,
+                url=f"{PUBLIC_BASE_URL}/api/v1/delivery/assets/{raw_grant}",
+                media_type=link.media_type,
             )
-            .order_by(RegionBinding.anchor_z.asc(), RegionBinding.id.asc())
-            .all()
         )
-        for b in region_bindings:
-            b_scene = db.query(Scene).filter(Scene.id == b.scene_id).one_or_none()
-            if not b_scene or b_scene.current_revision <= 0:
-                continue
-            target_rev_num = pt.revision_number if b_scene.id == pt.scene_id else b_scene.current_revision
-            b_rev = (
-                db.query(SceneRevision)
-                .filter(
-                    SceneRevision.scene_id == b_scene.id,
-                    SceneRevision.revision_number == target_rev_num,
-                )
-                .one_or_none()
-            )
-            if not b_rev:
-                continue
-            layer_assets = (
-                assets
-                if (b_scene.id == pt.scene_id and b_rev.revision_number == pt.revision_number)
-                else _issue_revision_grants(
-                    db,
-                    scene_id=b_scene.id,
-                    revision_id=b_rev.id,
-                    revision_number=b_rev.revision_number,
-                    gateway_id=pt.gateway_id,
-                )
-            )
-            layers.append(
-                RegionSceneLayerOut(
-                    binding_id=b.id,
-                    scene_id=b_scene.id,
-                    title=b_scene.title,
-                    revision_number=b_rev.revision_number,
-                    parcel_id=b.parcel_id,
-                    anchor_position=[b.anchor_x, b.anchor_y, b.anchor_z],
-                    hide_outside_parcel=b.hide_outside_parcel,
-                    manifest=json.loads(b_rev.manifest_json),
-                    assets=layer_assets,
-                )
-            )
 
     # Atomically claim the ticket. Concurrent requests can only redeem it once.
     claimed = db.execute(
@@ -212,8 +119,6 @@ def preview_bootstrap(
         title=scene.title,
         manifest=json.loads(rev.manifest_json),
         assets=assets,
-        region_name=target_region or None,
-        layers=layers,
     )
 
 

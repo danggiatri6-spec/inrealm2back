@@ -158,11 +158,7 @@ class BindingCreate(BaseModel):
     anchor_x: float = 0.0
     anchor_y: float = 0.0
     anchor_z: float = 0.0
-    layer_radius_z: float = 30.0
-    audio_stream_url: str = Field(default="", max_length=1024)
     hide_outside_parcel: bool = True
-    ocean_enabled: bool = True
-    ground_type: str = Field(default="ocean", max_length=32)
     enabled: bool = True
 
 
@@ -173,11 +169,7 @@ class BindingUpdate(BaseModel):
     anchor_x: float | None = None
     anchor_y: float | None = None
     anchor_z: float | None = None
-    layer_radius_z: float | None = None
-    audio_stream_url: str | None = Field(default=None, max_length=1024)
     hide_outside_parcel: bool | None = None
-    ocean_enabled: bool | None = None
-    ground_type: str | None = Field(default=None, max_length=32)
     enabled: bool | None = None
 
 
@@ -191,12 +183,49 @@ class BindingOut(BaseModel):
     anchor_x: float
     anchor_y: float
     anchor_z: float
-    layer_radius_z: float = 30.0
-    audio_stream_url: str = ""
     hide_outside_parcel: bool
-    ocean_enabled: bool = True
-    ground_type: str = "ocean"
     enabled: bool
+    active_rezzer_scene: str = ""
+
+
+class RezzerPresetCreate(BaseModel):
+    binding_id: int
+    rezzer_scene_name: str = Field(min_length=1, max_length=128)
+    inrealm_scene_id: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=160)
+
+
+class RezzerPresetOut(BaseModel):
+    id: int
+    binding_id: int
+    region_name: str
+    rezzer_scene_name: str
+    inrealm_scene_id: str
+    inrealm_scene_title: str
+    label: str
+    is_active: bool
+    created_at: datetime
+
+
+class RezzerSyncRequest(BaseModel):
+    binding_id: int = 0
+    region_name: str = ""
+    parcel_id: str = ""
+    rezzer_scene_name: str = ""
+    action: str = "poll"  # "poll" | "select"
+    occupied: bool = False
+    auto_toggle_binding: bool = False
+
+
+class RezzerSyncResponse(BaseModel):
+    ok: bool = True
+    binding_id: int
+    region_name: str
+    active_rezzer_scene: str
+    inrealm_scene_id: str
+    enabled: bool
+    matched_preset: bool = False
+    message: str = "" 
 
 
 class RegionSceneLayerOut(BaseModel):
@@ -206,31 +235,9 @@ class RegionSceneLayerOut(BaseModel):
     revision_number: int
     parcel_id: str
     anchor_position: list[float]
-    layer_radius_z: float = 30.0
-    audio_stream_url: str = ""
-    env_settings: dict[str, Any] = Field(default_factory=dict)
     hide_outside_parcel: bool
-    ocean_enabled: bool = True
-    ground_type: str = "ocean"
     manifest: dict[str, Any]
     assets: list[AssetGrantOut]
-
-
-class EnvSettingsSaveRequest(BaseModel):
-    region_name: str
-    region_corner: str = ""
-    speaker_uuid: str
-    audio_stream_url: str | None = Field(default=None, max_length=1024)
-    env_settings: dict[str, Any] = Field(default_factory=dict)
-
-
-class EnvSettingsSaveResponse(BaseModel):
-    binding_id: int
-    scene_id: str
-    region_name: str
-    audio_stream_url: str
-    env_settings: dict[str, Any]
-    message: str
 
 
 class RegionPresenceRequest(BaseModel):
@@ -243,26 +250,6 @@ class RegionPresenceRequest(BaseModel):
 class RegionPresenceResponse(BaseModel):
     avatar_id: str
     url: str
-
-
-class AnchorCommandRequest(BaseModel):
-    region_name: str
-    region_corner: str = ""
-    parcel_id: str = ""
-    binding_id: int | None = None
-    speaker_uuid: str = ""
-    message: str
-
-
-class AnchorCommandResponse(BaseModel):
-    binding_id: int
-    scene_id: str
-    region_name: str
-    old_anchor_z: float
-    new_anchor_z: float
-    delta: float
-    mode: str  # "relative" | "absolute"
-    message: str
 
 
 class AssetGrantOut(BaseModel):
@@ -278,8 +265,6 @@ class PreviewBootstrap(BaseModel):
     title: str
     manifest: dict[str, Any]
     assets: list[AssetGrantOut]
-    region_name: str | None = None
-    layers: list[RegionSceneLayerOut] = Field(default_factory=list)
 
 
 class AssetIntegrityAuditIn(BaseModel):

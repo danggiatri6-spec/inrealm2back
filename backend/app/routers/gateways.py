@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import GatewayCredential, RegionBinding, Scene
-from ..schemas import BindingCreate, BindingOut, BindingUpdate, GatewayCreate, GatewayOut, GatewayStatusListOut, GatewayStatusOut
+from ..models import GatewayCredential, RegionBinding, RezzerScenePreset, Scene
+from ..schemas import BindingCreate, BindingOut, BindingUpdate, GatewayCreate, GatewayOut, GatewayStatusListOut, GatewayStatusOut, RezzerPresetCreate, RezzerPresetOut
 from ..security import hash_token, new_opaque_id, require_owner
 
 router = APIRouter(prefix="/api/v1", tags=["gateways"])
@@ -173,11 +173,7 @@ def create_binding(
         anchor_x=body.anchor_x,
         anchor_y=body.anchor_y,
         anchor_z=body.anchor_z,
-        layer_radius_z=body.layer_radius_z,
-        audio_stream_url=body.audio_stream_url.strip(),
         hide_outside_parcel=body.hide_outside_parcel,
-        ocean_enabled=(body.ground_type.strip().lower() == "ocean") and body.ocean_enabled,
-        ground_type=(body.ground_type.strip().lower() or ("ocean" if body.ocean_enabled else "none")),
         enabled=body.enabled,
     )
     db.add(binding)
@@ -193,12 +189,9 @@ def create_binding(
         anchor_x=binding.anchor_x,
         anchor_y=binding.anchor_y,
         anchor_z=binding.anchor_z,
-        layer_radius_z=binding.layer_radius_z,
-        audio_stream_url=binding.audio_stream_url or "",
         hide_outside_parcel=binding.hide_outside_parcel,
-        ocean_enabled=bool(getattr(binding, "ocean_enabled", True)),
-        ground_type=(getattr(binding, "ground_type", None) or ("ocean" if getattr(binding, "ocean_enabled", True) else "none")),
         enabled=binding.enabled,
+        active_rezzer_scene=binding.active_rezzer_scene or "",
     )
 
 
@@ -224,12 +217,9 @@ def list_bindings(
             anchor_x=b.anchor_x,
             anchor_y=b.anchor_y,
             anchor_z=b.anchor_z,
-            layer_radius_z=b.layer_radius_z,
-            audio_stream_url=b.audio_stream_url or "",
             hide_outside_parcel=b.hide_outside_parcel,
-            ocean_enabled=bool(getattr(b, "ocean_enabled", True)),
-            ground_type=(getattr(b, "ground_type", None) or ("ocean" if getattr(b, "ocean_enabled", True) else "none")),
             enabled=b.enabled,
+            active_rezzer_scene=b.active_rezzer_scene or "",
         )
         for b in rows
     ]
@@ -264,19 +254,8 @@ def update_binding(
         row.anchor_y = body.anchor_y
     if body.anchor_z is not None:
         row.anchor_z = body.anchor_z
-    if body.layer_radius_z is not None:
-        row.layer_radius_z = body.layer_radius_z
-    if body.audio_stream_url is not None:
-        row.audio_stream_url = body.audio_stream_url.strip()
     if body.hide_outside_parcel is not None:
         row.hide_outside_parcel = body.hide_outside_parcel
-    if body.ground_type is not None:
-        gt = body.ground_type.strip().lower() or "ocean"
-        row.ground_type = gt
-        row.ocean_enabled = (gt == "ocean")
-    elif body.ocean_enabled is not None:
-        row.ocean_enabled = body.ocean_enabled
-        row.ground_type = "ocean" if body.ocean_enabled else "none"
     if body.enabled is not None:
         row.enabled = body.enabled
     db.commit()
@@ -291,12 +270,9 @@ def update_binding(
         anchor_x=row.anchor_x,
         anchor_y=row.anchor_y,
         anchor_z=row.anchor_z,
-        layer_radius_z=row.layer_radius_z,
-        audio_stream_url=row.audio_stream_url or "",
         hide_outside_parcel=row.hide_outside_parcel,
-        ocean_enabled=bool(getattr(row, "ocean_enabled", True)),
-        ground_type=(getattr(row, "ground_type", None) or ("ocean" if getattr(row, "ocean_enabled", True) else "none")),
         enabled=row.enabled,
+        active_rezzer_scene=row.active_rezzer_scene or "",
     )
 
 
@@ -318,5 +294,136 @@ def delete_binding(
     if row is None:
         raise HTTPException(status_code=404, detail="Binding not found")
     db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
+
+def _build_preset_out(db: Session, preset: RezzerScenePreset, binding: RegionBinding) -> RezzerPresetOut:
+    scene = db.query(Scene).filter(Scene.id == preset.inrealm_scene_id).one_or_none()
+    is_active = (
+        binding.scene_id == preset.inrealm_scene_id
+        and (binding.active_rezzer_scene or "").strip().casefold() == preset.rezzer_scene_name.strip().casefold()
+    )
+    return RezzerPresetOut(
+        id=preset.id,
+        binding_id=preset.binding_id,
+        region_name=binding.region_name,
+        rezzer_scene_name=preset.rezzer_scene_name,
+        inrealm_scene_id=preset.inrealm_scene_id,
+        inrealm_scene_title=scene.title if scene else preset.inrealm_scene_id,
+        label=preset.label,
+        is_active=is_active,
+        created_at=preset.created_at,
+    )
+
+
+@router.get("/rezzer-presets", response_model=list[RezzerPresetOut])
+def list_rezzer_presets(
+    owner_id: Annotated[str, Depends(require_owner)],
+    binding_id: int | None = None,
+    db: Session = Depends(get_db),
+) -> list[RezzerPresetOut]:
+    q = db.query(RezzerScenePreset).filter(RezzerScenePreset.owner_id == owner_id)
+    if binding_id is not None:
+        q = q.filter(RezzerScenePreset.binding_id == binding_id)
+    rows = q.order_by(RezzerScenePreset.binding_id.asc(), RezzerScenePreset.id.asc()).all()
+    result: list[RezzerPresetOut] = []
+    for p in rows:
+        b = db.query(RegionBinding).filter(RegionBinding.id == p.binding_id).one_or_none()
+        if b:
+            result.append(_build_preset_out(db, p, b))
+    return result
+
+
+@router.post("/rezzer-presets", response_model=RezzerPresetOut, status_code=201)
+def upsert_rezzer_preset(
+    body: RezzerPresetCreate,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> RezzerPresetOut:
+    binding = (
+        db.query(RegionBinding)
+        .join(GatewayCredential)
+        .filter(RegionBinding.id == body.binding_id, GatewayCredential.owner_id == owner_id)
+        .one_or_none()
+    )
+    if binding is None:
+        raise HTTPException(status_code=404, detail="Binding not found")
+    scene = db.query(Scene).filter(Scene.id == body.inrealm_scene_id, Scene.owner_id == owner_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="InRealm scene not found")
+
+    clean_name = body.rezzer_scene_name.strip()
+    existing = (
+        db.query(RezzerScenePreset)
+        .filter(
+            RezzerScenePreset.binding_id == binding.id,
+            RezzerScenePreset.rezzer_scene_name == clean_name,
+        )
+        .one_or_none()
+    )
+    if existing:
+        existing.inrealm_scene_id = scene.id
+        existing.label = body.label.strip()
+        preset = existing
+    else:
+        preset = RezzerScenePreset(
+            owner_id=owner_id,
+            binding_id=binding.id,
+            rezzer_scene_name=clean_name,
+            inrealm_scene_id=scene.id,
+            label=body.label.strip(),
+        )
+        db.add(preset)
+
+    db.commit()
+    db.refresh(preset)
+    return _build_preset_out(db, preset, binding)
+
+
+@router.post("/rezzer-presets/{preset_id}/activate", response_model=RezzerPresetOut)
+def activate_rezzer_preset(
+    preset_id: int,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> RezzerPresetOut:
+    preset = (
+        db.query(RezzerScenePreset)
+        .filter(RezzerScenePreset.id == preset_id, RezzerScenePreset.owner_id == owner_id)
+        .one_or_none()
+    )
+    if preset is None:
+        raise HTTPException(status_code=404, detail="Rezzer preset not found")
+    binding = (
+        db.query(RegionBinding)
+        .join(GatewayCredential)
+        .filter(RegionBinding.id == preset.binding_id, GatewayCredential.owner_id == owner_id)
+        .one_or_none()
+    )
+    if binding is None:
+        raise HTTPException(status_code=404, detail="Binding not found")
+
+    binding.scene_id = preset.inrealm_scene_id
+    binding.active_rezzer_scene = preset.rezzer_scene_name
+    db.commit()
+    db.refresh(binding)
+    return _build_preset_out(db, preset, binding)
+
+
+@router.delete("/rezzer-presets/{preset_id}", status_code=204, response_class=Response)
+def delete_rezzer_preset(
+    preset_id: int,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> Response:
+    preset = (
+        db.query(RezzerScenePreset)
+        .filter(RezzerScenePreset.id == preset_id, RezzerScenePreset.owner_id == owner_id)
+        .one_or_none()
+    )
+    if preset is None:
+        raise HTTPException(status_code=404, detail="Rezzer preset not found")
+    db.delete(preset)
     db.commit()
     return Response(status_code=204)

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 from datetime import datetime, timezone
 from typing import Annotated
@@ -1151,25 +1150,6 @@ async def upload_glb_and_create_revision(
                 db.rollback()
             raise
 
-_CANONICAL_WEATHER = {
-    "clear": "clear",
-    "overcast": "overcast",
-    "light_rain": "light_rain",
-    "light-rain": "light_rain",
-    "heavy_rain": "heavy_rain",
-    "heavy-rain": "heavy_rain",
-    "snow": "snow",
-}
-
-
-def _detect_image_format(data: bytes) -> tuple[str, str] | None:
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ("png", "image/png")
-    if data.startswith(b"\xff\xd8\xff"):
-        return ("jpg", "image/jpeg")
-    return None
-
-
 @router.post("/{scene_id}/terrain-water", response_model=RevisionOut, status_code=201)
 async def upload_terrain_and_water_revision(
     scene_id: str,
@@ -1177,9 +1157,6 @@ async def upload_terrain_and_water_revision(
     db: Session = Depends(get_db),
     heightmap: UploadFile = File(...),
     splatmap: UploadFile | None = File(default=None),
-    sand_texture: UploadFile | None = File(default=None),
-    grass_texture: UploadFile | None = File(default=None),
-    rock_texture: UploadFile | None = File(default=None),
     size_x: float = 128.0,
     size_y: float = 128.0,
     min_height: float = -4.0,
@@ -1189,36 +1166,10 @@ async def upload_terrain_and_water_revision(
     weather: str = "clear",
     weather_intensity: float = 0.0,
 ) -> RevisionOut:
-    """Upload a heightmap, optional RGB splatmap, optional Sand/Grass/Rock diffuse textures, and water/weather config to create a Scene Pack v2 Revision."""
+    """Upload a heightmap (and optional RGB Sand/Grass/Rock splatmap) + water config to create a Scene Pack v2 Revision."""
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
-
-    if not (math.isfinite(size_x) and math.isfinite(size_y) and size_x > 0 and size_y > 0):
-        raise HTTPException(status_code=422, detail="size_x and size_y must be positive finite numbers")
-    if not (math.isfinite(min_height) and math.isfinite(max_height) and min_height <= max_height):
-        raise HTTPException(status_code=422, detail="min_height and max_height must be finite with min_height <= max_height")
-    if not (math.isfinite(water_level) and math.isfinite(wave_amplitude) and wave_amplitude >= 0.0):
-        raise HTTPException(status_code=422, detail="water_level and wave_amplitude must be finite (wave_amplitude >= 0)")
-
-    normalized_weather = _CANONICAL_WEATHER.get(weather.strip().lower(), None)
-    if normalized_weather is None:
-        raise HTTPException(
-            status_code=422,
-            detail="Unsupported weather value (expected: clear, overcast, light_rain, heavy_rain, snow)",
-        )
-    clamped_intensity = (
-        max(0.0, min(1.0, float(weather_intensity)))
-        if math.isfinite(weather_intensity)
-        else 0.0
-    )
-    if clamped_intensity == 0.0 and normalized_weather != "clear":
-        clamped_intensity = {
-            "overcast": 0.4,
-            "light_rain": 0.45,
-            "heavy_rain": 0.9,
-            "snow": 0.65,
-        }.get(normalized_weather, 0.0)
 
     hm_data = await heightmap.read(MAX_ASSET_BYTES + 1)
     if len(hm_data) > MAX_ASSET_BYTES or not hm_data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -1240,32 +1191,11 @@ async def upload_terrain_and_water_revision(
         ("water/water.json", water_bytes, "application/json"),
     ]
 
-    has_splatmap = False
     if splatmap is not None and splatmap.filename:
         sm_data = await splatmap.read(MAX_ASSET_BYTES + 1)
         if len(sm_data) > MAX_ASSET_BYTES or not sm_data.startswith(b"\x89PNG\r\n\x1a\n"):
             raise HTTPException(status_code=422, detail="Splatmap must be a valid PNG file within size limits")
         files_to_store.append(("terrain/splatmap.png", sm_data, "image/png"))
-        has_splatmap = True
-
-    material_textures: dict[str, str] = {}
-    for layer_name, upload in (
-        ("sand", sand_texture),
-        ("grass", grass_texture),
-        ("rock", rock_texture),
-    ):
-        if upload is not None and upload.filename:
-            tex_data = await upload.read(MAX_ASSET_BYTES + 1)
-            img_fmt = _detect_image_format(tex_data) if len(tex_data) <= MAX_ASSET_BYTES else None
-            if img_fmt is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{layer_name}_texture must be a valid PNG or JPEG file within size limits",
-                )
-            ext, mime = img_fmt
-            tex_path = f"terrain/{layer_name}.{ext}"
-            files_to_store.append((tex_path, tex_data, mime))
-            material_textures[layer_name] = tex_path
 
     digests = {storage.sha256_bytes(b) for _, b, _ in files_to_store}
     with digest_locks(digests):
@@ -1313,8 +1243,8 @@ async def upload_terrain_and_water_revision(
                 "environment": {
                     "useSlNativeSky": True,
                     "useSlNativeLighting": True,
-                    "weather": normalized_weather,
-                    "weatherIntensity": clamped_intensity,
+                    "weather": weather if weather in {"clear", "overcast", "light-rain", "heavy-rain", "snow"} else "clear",
+                    "weatherIntensity": max(0.0, min(1.0, float(weather_intensity))),
                 },
                 "terrain": {
                     "heightmap": "terrain/heightmap.png",
@@ -1330,10 +1260,8 @@ async def upload_terrain_and_water_revision(
                 },
                 "water": "water/water.json",
             }
-            if has_splatmap:
+            if len(files_to_store) == 3:
                 manifest["terrain"]["splatmap"] = "terrain/splatmap.png"
-            for layer_name, tex_path in material_textures.items():
-                manifest["terrain"]["materials"][layer_name]["texture"] = tex_path
 
             claimed = db.execute(
                 update(Scene)

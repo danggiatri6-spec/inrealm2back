@@ -59,9 +59,3 @@ def init_db() -> None:
 
     if APP_ENV != "production":
         Base.metadata.create_all(bind=engine)
-        with engine.begin() as conn:
-            cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(region_bindings)").fetchall()}
-            if cols and "ocean_enabled" not in cols:
-                conn.exec_driver_sql("ALTER TABLE region_bindings ADD COLUMN ocean_enabled BOOLEAN NOT NULL DEFAULT 1")
-            if cols and "ground_type" not in cols:
-                conn.exec_driver_sql("ALTER TABLE region_bindings ADD COLUMN ground_type TEXT NOT NULL DEFAULT 'ocean'")
