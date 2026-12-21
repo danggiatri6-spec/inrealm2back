@@ -512,6 +512,7 @@ def delete_parcel_instance(
     db: Session = Depends(get_db),
 ) -> None:
     parcel = _parcel_uuid(parcel_uuid)
+    _require_parcel_build_access(db, parcel, identity)
     row = (
         db.query(InRealmParcelInstance)
         .filter(
