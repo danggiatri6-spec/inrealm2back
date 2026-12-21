@@ -113,8 +113,7 @@ def _instance_out(row: InRealmParcelInstance, viewer_avatar_uuid: str | None = N
     return {
         "id": row.id,
         "parcelUuid": row.parcel_uuid,
-        "ownerAvatarUuid": row.owner_avatar_uuid,
-        "ownedItemId": row.inventory_item_id,
+        "ownedItemId": row.inventory_item_id if viewer_avatar_uuid is None or row.owner_avatar_uuid == viewer_avatar_uuid else "",
         "assetId": row.asset_id,
         "assetUrl": row.asset_url,
         "name": row.name,
