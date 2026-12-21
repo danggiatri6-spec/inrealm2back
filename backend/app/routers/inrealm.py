@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/v1/inrealm", tags=["inrealm-sl"])
 
 
 class GuestPurchaseIn(BaseModel):
-    checkout_signature: str = Field(min_length=64, max_length=64)
+    checkout_signature: str = Field(default="", max_length=64)
     purchase_ref: str = Field(min_length=8, max_length=128)
     asset_id: str = Field(min_length=1, max_length=128)
     asset_url: HttpUrl
