@@ -269,3 +269,56 @@ class SceneDeployment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InRealmSLInventoryItem(Base):
+    """An InRealm zero-LI entitlement owned by one SL avatar (or awaiting username claim)."""
+
+    __tablename__ = "inrealm_sl_inventory_items"
+    __table_args__ = (UniqueConstraint("purchase_ref", name="uq_inrealm_purchase_ref"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sl_avatar_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    sl_username: Mapped[str] = mapped_column(String(64), index=True)
+    purchase_ref: Mapped[str] = mapped_column(String(128))
+    asset_id: Mapped[str] = mapped_column(String(128), index=True)
+    asset_url: Mapped[str] = mapped_column(String(2048))
+    name: Mapped[str] = mapped_column(String(160))
+    category: Mapped[str] = mapped_column(String(64), default="decor")
+    allow_copy: Mapped[bool] = mapped_column(Boolean, default=True)
+    deployed_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InRealmParcelInstance(Base):
+    """Persisted parcel placement; all transforms are stored in viewer world units."""
+
+    __tablename__ = "inrealm_parcel_instances"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    parcel_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    owner_avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    inventory_item_id: Mapped[str] = mapped_column(
+        ForeignKey("inrealm_sl_inventory_items.id"), index=True
+    )
+    asset_id: Mapped[str] = mapped_column(String(128), index=True)
+    asset_url: Mapped[str] = mapped_column(String(2048))
+    name: Mapped[str] = mapped_column(String(160))
+    allow_copy: Mapped[bool] = mapped_column(Boolean, default=True)
+    position_json: Mapped[str] = mapped_column(Text, default="[0,0,0]")
+    rotation_json: Mapped[str] = mapped_column(Text, default="[0,0,0]")
+    scale_json: Mapped[str] = mapped_column(Text, default="[1,1,1]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class InRealmSLRequestNonce(Base):
+    """Persistent replay protection for signed viewer requests."""
+
+    __tablename__ = "inrealm_sl_request_nonces"
+    __table_args__ = (UniqueConstraint("avatar_uuid", "nonce", name="uq_inrealm_sl_avatar_nonce"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    nonce: Mapped[str] = mapped_column(String(96))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
