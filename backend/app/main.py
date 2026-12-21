@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl
+from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -50,7 +50,7 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-Provisioning-Key",
                 "description": "Privileged provisioning credential; server-side use only.",
             },
-            "GatewayToken": {
+            "SLViewerIdentity": {\n                "type": "apiKey",\n                "in": "header",\n                "name": "X-InRealm-SL-Avatar-UUID",\n                "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",\n            },\n            "GatewayToken": {
                 "type": "apiKey",
                 "in": "header",
                 "name": "X-InRealm-Gateway",
@@ -91,7 +91,7 @@ def _openapi_with_auth_schemes() -> dict:
                             "authorization",
                             "x-api-key",
                             "x-inrealm-provisioning-key",
-                            "x-inrealm-gateway",
+                            "x-inrealm-gateway",\n                            "x-inrealm-sl-avatar-uuid",\n                            "x-inrealm-sl-username",\n                            "x-inrealm-sl-timestamp",\n                            "x-inrealm-sl-signature",\n                            "x-inrealm-sl-nonce",
                         }
                     )
                 ]
@@ -248,7 +248,7 @@ app.add_middleware(
 app.include_router(owners.router)
 app.include_router(scenes.router)
 app.include_router(gateways.router)
-app.include_router(sl.router)
+app.include_router(sl.router)\napp.include_router(inrealm.router)
 app.include_router(preview.router)
 app.include_router(packs.router)
 app.include_router(deployments.router)
