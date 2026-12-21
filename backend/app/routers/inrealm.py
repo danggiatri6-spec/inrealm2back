@@ -539,6 +539,7 @@ def delete_owned_item_instances(
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
     parcel = _parcel_uuid(parcel_uuid)
+    _require_parcel_build_access(db, parcel, identity)
     rows = (
         db.query(InRealmParcelInstance)
         .filter(
