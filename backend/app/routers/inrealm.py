@@ -109,7 +109,7 @@ def _inventory_out(item: InRealmSLInventoryItem) -> dict[str, Any]:
     }
 
 
-def _instance_out(row: InRealmParcelInstance) -> dict[str, Any]:
+def _instance_out(row: InRealmParcelInstance, viewer_avatar_uuid: str | None = None) -> dict[str, Any]:
     return {
         "id": row.id,
         "parcelUuid": row.parcel_uuid,
@@ -118,7 +118,8 @@ def _instance_out(row: InRealmParcelInstance) -> dict[str, Any]:
         "assetId": row.asset_id,
         "assetUrl": row.asset_url,
         "name": row.name,
-        "allowCopy": row.allow_copy,
+        "allowCopy": row.allow_copy and (viewer_avatar_uuid is None or row.owner_avatar_uuid == viewer_avatar_uuid),
+        "canModify": viewer_avatar_uuid is None or row.owner_avatar_uuid == viewer_avatar_uuid,
         "position": json.loads(row.position_json),
         "rotation": json.loads(row.rotation_json),
         "scale": json.loads(row.scale_json),
@@ -273,7 +274,7 @@ def list_parcel_instances(
         .order_by(InRealmParcelInstance.created_at.asc())
         .all()
     )
-    return {"parcelUuid": parcel, "instances": [_instance_out(row) for row in rows]}
+    return {"parcelUuid": parcel, "instances": [_instance_out(row, identity.avatar_uuid) for row in rows]}
 
 
 @router.post("/parcels/{parcel_uuid}/instances", status_code=status.HTTP_201_CREATED)
