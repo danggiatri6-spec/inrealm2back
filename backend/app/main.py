@@ -75,7 +75,7 @@ def _openapi_with_auth_schemes() -> dict:
                 security = [{"ProvisioningKey": []}]
             elif path.startswith("/api/v1/sl/"):
                 security = [{"GatewayToken": []}]
-            elif path.startswith("/api/v1/inrealm/"):
+            elif path.startswith("/api/v1/inrealm/") and path != "/api/v1/inrealm/guest-orders":
                 security = [{"SLViewerIdentity": []}]
             elif (
                 path.startswith("/api/v1/scenes")
