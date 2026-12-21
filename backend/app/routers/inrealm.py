@@ -346,6 +346,7 @@ def copy_parcel_instance(
     return {"instance": _instance_out(duplicate)}
 
 
+@router.post("/parcels/{parcel_uuid}/instances/{instance_id}/transform")
 @router.patch("/parcels/{parcel_uuid}/instances/{instance_id}")
 def update_parcel_instance(
     parcel_uuid: str,
