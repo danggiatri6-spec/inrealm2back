@@ -50,7 +50,13 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-Provisioning-Key",
                 "description": "Privileged provisioning credential; server-side use only.",
             },
-            "SLViewerIdentity": {\n                "type": "apiKey",\n                "in": "header",\n                "name": "X-InRealm-SL-Avatar-UUID",\n                "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",\n            },\n            "GatewayToken": {
+            "SLViewerIdentity": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-InRealm-SL-Avatar-UUID",
+                "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",
+            },
+            "GatewayToken": {
                 "type": "apiKey",
                 "in": "header",
                 "name": "X-InRealm-Gateway",
@@ -91,7 +97,12 @@ def _openapi_with_auth_schemes() -> dict:
                             "authorization",
                             "x-api-key",
                             "x-inrealm-provisioning-key",
-                            "x-inrealm-gateway",\n                            "x-inrealm-sl-avatar-uuid",\n                            "x-inrealm-sl-username",\n                            "x-inrealm-sl-timestamp",\n                            "x-inrealm-sl-signature",\n                            "x-inrealm-sl-nonce",
+                            "x-inrealm-gateway",
+                            "x-inrealm-sl-avatar-uuid",
+                            "x-inrealm-sl-username",
+                            "x-inrealm-sl-timestamp",
+                            "x-inrealm-sl-signature",
+                            "x-inrealm-sl-nonce",
                         }
                     )
                 ]
@@ -248,7 +259,8 @@ app.add_middleware(
 app.include_router(owners.router)
 app.include_router(scenes.router)
 app.include_router(gateways.router)
-app.include_router(sl.router)\napp.include_router(inrealm.router)
+app.include_router(sl.router)
+app.include_router(inrealm.router)
 app.include_router(preview.router)
 app.include_router(packs.router)
 app.include_router(deployments.router)
