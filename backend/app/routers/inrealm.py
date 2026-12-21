@@ -5,7 +5,10 @@ HMAC secret. This is not a substitute for a Linden Lab identity-verification API
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -14,7 +17,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.orm import Session
 
-from ..config import INREALM_CHECKOUT_SECRET\nfrom ..database import get_db
+from ..config import INREALM_CHECKOUT_SECRET
+from ..database import get_db
 from ..models import InRealmParcelInstance, InRealmSLInventoryItem
 from ..security import SLIdentity, require_sl_avatar, new_opaque_id
 
@@ -22,6 +26,7 @@ router = APIRouter(prefix="/api/v1/inrealm", tags=["inrealm-sl"])
 
 
 class GuestPurchaseIn(BaseModel):
+    checkout_signature: str = Field(min_length=64, max_length=64)
     purchase_ref: str = Field(min_length=8, max_length=128)
     asset_id: str = Field(min_length=1, max_length=128)
     asset_url: HttpUrl
@@ -30,7 +35,18 @@ class GuestPurchaseIn(BaseModel):
     allow_copy: bool = True
 
 
-class GuestOrderIn(BaseModel):\n    checkout_signature: str = Field(min_length=64, max_length=64)\n    purchase_ref: str = Field(min_length=8, max_length=128)\n    sl_username: str = Field(min_length=1, max_length=64)\n    asset_id: str = Field(min_length=1, max_length=128)\n    asset_url: HttpUrl\n    name: str = Field(min_length=1, max_length=160)\n    category: str = Field(default="decor", max_length=64)\n    allow_copy: bool = True\n\n\nclass ParcelInstanceCreate(BaseModel):
+class GuestOrderIn(BaseModel):
+    checkout_signature: str = Field(min_length=64, max_length=64)
+    purchase_ref: str = Field(min_length=8, max_length=128)
+    sl_username: str = Field(min_length=1, max_length=64)
+    asset_id: str = Field(min_length=1, max_length=128)
+    asset_url: HttpUrl
+    name: str = Field(min_length=1, max_length=160)
+    category: str = Field(default="decor", max_length=64)
+    allow_copy: bool = True
+
+
+class ParcelInstanceCreate(BaseModel):
     inventory_item_id: str = Field(min_length=1, max_length=64)
     position: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
@@ -124,6 +140,16 @@ def guest_purchase(
     The checkout service must call this only after validating payment or a free
     item entitlement. purchase_ref makes retries idempotent.
     """
+    payload = "|".join([
+        body.purchase_ref,
+        identity.avatar_uuid,
+        body.asset_id.strip(),
+        str(body.asset_url),
+        body.name.strip(),
+        body.category.strip().lower() or "decor",
+        "1" if body.allow_copy else "0",
+    ])
+    _verify_checkout_signature(body.checkout_signature, payload)
     existing = (
         db.query(InRealmSLInventoryItem)
         .filter(InRealmSLInventoryItem.purchase_ref == body.purchase_ref)
@@ -161,7 +187,7 @@ def create_username_order(
 ) -> dict[str, Any]:
     """Record a checkout-signed order awaiting first-login SL username claim."""
     username = body.sl_username.strip().lower()
-    if not username or len(username) > 64:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", username):
         raise HTTPException(status_code=422, detail="Invalid SL username")
     payload = "|".join([
         body.purchase_ref,
