@@ -15,6 +15,17 @@ OWNER_API_KEY = os.getenv("INREALM_OWNER_API_KEY")
 if APP_ENV != "production" and not OWNER_API_KEY:
     OWNER_API_KEY = "dev-owner-key-change-me"
 
+INREALM_VIEWER_SECRET = os.getenv("INREALM_VIEWER_SECRET")
+INREALM_CHECKOUT_SECRET = os.getenv("INREALM_CHECKOUT_SECRET")
+if APP_ENV == "production" and not INREALM_VIEWER_SECRET:
+    raise RuntimeError("INREALM_VIEWER_SECRET must be set in production")
+if APP_ENV == "production" and len(INREALM_VIEWER_SECRET) < 32:
+    raise RuntimeError("INREALM_VIEWER_SECRET must contain at least 32 characters")
+if APP_ENV == "production" and not INREALM_CHECKOUT_SECRET:
+    raise RuntimeError("INREALM_CHECKOUT_SECRET must be set in production")
+if APP_ENV == "production" and len(INREALM_CHECKOUT_SECRET) < 32:
+    raise RuntimeError("INREALM_CHECKOUT_SECRET must contain at least 32 characters")
+
 PROVISIONING_KEY = os.getenv("INREALM_PROVISIONING_KEY")
 if APP_ENV == "production" and not PROVISIONING_KEY:
     raise RuntimeError("INREALM_PROVISIONING_KEY must be set in production")
