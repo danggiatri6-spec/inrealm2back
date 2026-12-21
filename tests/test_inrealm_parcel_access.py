@@ -1,0 +1,63 @@
+"""Tests for default-deny parcel build access control."""
+from __future__ import annotations
+
+import json
+import unittest
+from unittest.mock import Mock
+
+from fastapi import HTTPException
+
+from backend.app.models import InRealmParcelAccess
+from backend.app.routers.inrealm import _require_parcel_build_access
+from backend.app.security import SLIdentity
+
+
+OWNER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+BUILDER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+STRANGER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+PARCEL = "0524ce55-3a9f-4c45-b506-a66166d799f8"
+
+
+class TestParcelBuildAccess(unittest.TestCase):
+    def _db(self, access):
+        db = Mock()
+        query = Mock()
+        query.filter.return_value = query
+        query.one_or_none.return_value = access
+        db.query.return_value = query
+        return db
+
+    def _access(self, enabled=True):
+        return InRealmParcelAccess(
+            parcel_uuid=PARCEL,
+            manager_owner_id="owner-console-1",
+            parcel_owner_avatar_uuid=OWNER,
+            builder_avatar_uuids_json=json.dumps([BUILDER]),
+            enabled=enabled,
+        )
+
+    def test_missing_acl_denies_by_default(self):
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_build_access(self._db(None), PARCEL, SLIdentity(STRANGER, "stranger"))
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_parcel_owner_can_build(self):
+        result = _require_parcel_build_access(self._db(self._access()), PARCEL, SLIdentity(OWNER, "owner"))
+        self.assertEqual(result.parcel_owner_avatar_uuid, OWNER)
+
+    def test_explicit_builder_can_build(self):
+        _require_parcel_build_access(self._db(self._access()), PARCEL, SLIdentity(BUILDER, "builder"))
+
+    def test_unlisted_avatar_is_denied(self):
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_build_access(self._db(self._access()), PARCEL, SLIdentity(STRANGER, "stranger"))
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_disabled_acl_denies_even_owner(self):
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_build_access(self._db(self._access(enabled=False)), PARCEL, SLIdentity(OWNER, "owner"))
+        self.assertEqual(caught.exception.status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()
