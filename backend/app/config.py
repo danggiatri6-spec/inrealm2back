@@ -11,6 +11,10 @@ STORAGE_DIR = DATA_DIR / "storage"
 DB_PATH = DATA_DIR / "inrealm2.db"
 
 APP_ENV = os.getenv("INREALM_ENV", "development").strip().lower()
+if APP_ENV not in {"development", "test", "production"}:
+    raise RuntimeError(
+        "INREALM_ENV must be one of: development, test, production"
+    )
 OWNER_API_KEY = os.getenv("INREALM_OWNER_API_KEY")
 if APP_ENV != "production" and not OWNER_API_KEY:
     OWNER_API_KEY = "dev-owner-key-change-me"
