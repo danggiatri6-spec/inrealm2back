@@ -134,6 +134,9 @@ STORAGE_BACKEND = os.getenv("INREALM_STORAGE_BACKEND", "local").strip().lower()
 S3_BUCKET = os.getenv("INREALM_S3_BUCKET")
 S3_REGION = os.getenv("INREALM_S3_REGION", "us-east-1")
 S3_ENDPOINT_URL = os.getenv("INREALM_S3_ENDPOINT_URL")
+ASSET_ALLOWED_HOSTS = {host.strip().lower() for host in os.getenv("INREALM_ASSET_ALLOWED_HOSTS", "").split(",") if host.strip()}
+if APP_ENV == "production" and not ASSET_ALLOWED_HOSTS:
+    raise RuntimeError("INREALM_ASSET_ALLOWED_HOSTS must list trusted HTTPS asset hostnames in production")
 S3_PREFIX = os.getenv("INREALM_S3_PREFIX", "inrealm2/assets").strip("/")
 
 if STORAGE_BACKEND not in {"local", "s3"}:
