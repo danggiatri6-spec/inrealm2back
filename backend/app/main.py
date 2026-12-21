@@ -75,6 +75,8 @@ def _openapi_with_auth_schemes() -> dict:
                 security = [{"ProvisioningKey": []}]
             elif path.startswith("/api/v1/sl/"):
                 security = [{"GatewayToken": []}]
+            elif path.startswith("/api/v1/inrealm/"):
+                security = [{"SLViewerIdentity": []}]
             elif (
                 path.startswith("/api/v1/scenes")
                 or path.startswith("/api/v1/gateways")
@@ -253,6 +255,11 @@ app.add_middleware(
         "X-API-Key",
         "X-InRealm-Gateway",
         "X-InRealm-Provisioning-Key",
+        "X-InRealm-SL-Avatar-UUID",
+        "X-InRealm-SL-Username",
+        "X-InRealm-SL-Timestamp",
+        "X-InRealm-SL-Signature",
+        "X-InRealm-SL-Nonce",
     ],
 )
 
