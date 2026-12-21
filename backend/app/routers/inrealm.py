@@ -20,10 +20,119 @@ from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET
 from ..database import get_db
-from ..models import InRealmParcelInstance, InRealmSLInventoryItem
-from ..security import SLIdentity, require_sl_avatar, new_opaque_id
+from ..models import InRealmParcelAccess, InRealmParcelInstance, InRealmSLInventoryItem
+from ..security import SLIdentity, require_owner, require_sl_avatar, new_opaque_id
 
 router = APIRouter(prefix="/api/v1/inrealm", tags=["inrealm-sl"])
+
+
+class ParcelAccessUpdate(BaseModel):
+    parcel_owner_avatar_uuid: str = Field(min_length=36, max_length=36)
+    builder_avatar_uuids: list[str] = Field(default_factory=list, max_length=256)
+    enabled: bool = True
+
+
+def _normalize_avatar_uuid(value: str) -> str:
+    try:
+        return str(uuid.UUID(value.strip())).lower()
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
+
+
+def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess:
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel_uuid,
+        InRealmParcelAccess.enabled.is_(True),
+    ).one_or_none()
+    if access is None:
+        raise HTTPException(status_code=403, detail="Parcel build access is not configured")
+    builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
+    if identity.avatar_uuid != access.parcel_owner_avatar_uuid and identity.avatar_uuid not in builders:
+        raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
+    return access
+
+
+@router.put("/owner/parcels/{parcel_uuid}/access")
+def set_parcel_access(
+    parcel_uuid: str,
+    body: ParcelAccessUpdate,
+    manager_owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Provision parcel owner/builders from the trusted owner console."""
+    parcel = _parcel_uuid(parcel_uuid)
+    parcel_owner = _normalize_avatar_uuid(body.parcel_owner_avatar_uuid)
+    builders = sorted({_normalize_avatar_uuid(value) for value in body.builder_avatar_uuids})
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+        InRealmParcelAccess.manager_owner_id == manager_owner_id,
+    ).one_or_none()
+    other_manager = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+        InRealmParcelAccess.manager_owner_id != manager_owner_id,
+    ).one_or_none()
+    if other_manager is not None:
+        raise HTTPException(status_code=409, detail="Parcel is managed by another owner account")
+    if access is None:
+        access = InRealmParcelAccess(
+            parcel_uuid=parcel,
+            manager_owner_id=manager_owner_id,
+            parcel_owner_avatar_uuid=parcel_owner,
+            builder_avatar_uuids_json=json.dumps(builders),
+            enabled=body.enabled,
+        )
+        db.add(access)
+    else:
+        access.parcel_owner_avatar_uuid = parcel_owner
+        access.builder_avatar_uuids_json = json.dumps(builders)
+        access.enabled = body.enabled
+        access.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {
+        "parcelUuid": parcel,
+        "parcelOwnerAvatarUuid": parcel_owner,
+        "builderAvatarUuids": builders,
+        "enabled": access.enabled,
+    }
+
+
+@router.get("/owner/parcels/{parcel_uuid}/access")
+def get_parcel_access(
+    parcel_uuid: str,
+    manager_owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    parcel = _parcel_uuid(parcel_uuid)
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+        InRealmParcelAccess.manager_owner_id == manager_owner_id,
+    ).one_or_none()
+    if access is None:
+        raise HTTPException(status_code=404, detail="Parcel access configuration not found")
+    return {
+        "parcelUuid": parcel,
+        "parcelOwnerAvatarUuid": access.parcel_owner_avatar_uuid,
+        "builderAvatarUuids": json.loads(access.builder_avatar_uuids_json or "[]"),
+        "enabled": access.enabled,
+    }
+
+
+@router.delete("/owner/parcels/{parcel_uuid}/access")
+def delete_parcel_access(
+    parcel_uuid: str,
+    manager_owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    parcel = _parcel_uuid(parcel_uuid)
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+        InRealmParcelAccess.manager_owner_id == manager_owner_id,
+    ).one_or_none()
+    if access is None:
+        raise HTTPException(status_code=404, detail="Parcel access configuration not found")
+    db.delete(access)
+    db.commit()
+    return {"deleted": True}
 
 
 class GuestPurchaseIn(BaseModel):
@@ -267,6 +376,7 @@ def list_parcel_instances(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
+    _require_parcel_build_access(db, parcel, identity)
     rows = (
         db.query(InRealmParcelInstance)
         .filter(InRealmParcelInstance.parcel_uuid == parcel)
@@ -284,6 +394,7 @@ def create_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
+    _require_parcel_build_access(db, parcel, identity)
     item = (
         db.query(InRealmSLInventoryItem)
         .filter(
@@ -323,6 +434,7 @@ def copy_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
+    _require_parcel_build_access(db, parcel, identity)
     source = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -370,6 +482,7 @@ def update_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
+    _require_parcel_build_access(db, parcel, identity)
     row = (
         db.query(InRealmParcelInstance)
         .filter(
