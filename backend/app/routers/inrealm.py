@@ -1,0 +1,349 @@
+"""SL-linked InRealm inventory and parcel instance API.
+
+SL identity is asserted by the viewer and integrity-protected with a server-side
+HMAC secret. This is not a substitute for a Linden Lab identity-verification API.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field, HttpUrl
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..models import InRealmParcelInstance, InRealmSLInventoryItem
+from ..security import SLIdentity, require_sl_avatar, new_opaque_id
+
+router = APIRouter(prefix="/api/v1/inrealm", tags=["inrealm-sl"])
+
+
+class GuestPurchaseIn(BaseModel):
+    purchase_ref: str = Field(min_length=8, max_length=128)
+    asset_id: str = Field(min_length=1, max_length=128)
+    asset_url: HttpUrl
+    name: str = Field(min_length=1, max_length=160)
+    category: str = Field(default="decor", max_length=64)
+    allow_copy: bool = True
+
+
+class ParcelInstanceCreate(BaseModel):
+    inventory_item_id: str = Field(min_length=1, max_length=64)
+    position: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
+    rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
+    scale: list[float] = Field(default_factory=lambda: [1.0, 1.0, 1.0], min_length=3, max_length=3)
+
+
+class ParcelInstanceUpdate(BaseModel):
+    position: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    rotation: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    scale: list[float] | None = Field(default=None, min_length=3, max_length=3)
+
+
+class CopyInstanceIn(BaseModel):
+    offset: list[float] = Field(default_factory=lambda: [0.5, 0.0, 0.0], min_length=3, max_length=3)
+
+
+def _parcel_uuid(value: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=422, detail="parcelUuid must be a valid UUID")
+
+
+def _inventory_out(item: InRealmSLInventoryItem) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "assetId": item.asset_id,
+        "assetUrl": item.asset_url,
+        "name": item.name,
+        "category": item.category,
+        "allowCopy": item.allow_copy,
+        "deployedCount": item.deployed_count,
+        "createdAt": item.created_at.isoformat(),
+    }
+
+
+def _instance_out(row: InRealmParcelInstance) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "parcelUuid": row.parcel_uuid,
+        "ownerAvatarUuid": row.owner_avatar_uuid,
+        "ownedItemId": row.inventory_item_id,
+        "assetId": row.asset_id,
+        "assetUrl": row.asset_url,
+        "name": row.name,
+        "allowCopy": row.allow_copy,
+        "position": json.loads(row.position_json),
+        "rotation": json.loads(row.rotation_json),
+        "scale": json.loads(row.scale_json),
+        "createdAt": row.created_at.isoformat(),
+        "updatedAt": row.updated_at.isoformat(),
+    }
+
+
+@router.get("/inventory")
+def list_inventory(
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    rows = (
+        db.query(InRealmSLInventoryItem)
+        .filter(InRealmSLInventoryItem.sl_avatar_uuid == identity.avatar_uuid)
+        .order_by(InRealmSLInventoryItem.created_at.desc())
+        .all()
+    )
+    return {"items": [_inventory_out(row) for row in rows]}
+
+
+@router.post("/guest-purchase", status_code=status.HTTP_201_CREATED)
+def guest_purchase(
+    body: GuestPurchaseIn,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Deliver a purchased/free catalog item to the authenticated SL identity.
+
+    The checkout service must call this only after validating payment or a free
+    item entitlement. purchase_ref makes retries idempotent.
+    """
+    existing = (
+        db.query(InRealmSLInventoryItem)
+        .filter(InRealmSLInventoryItem.purchase_ref == body.purchase_ref)
+        .one_or_none()
+    )
+    if existing:
+        if existing.sl_avatar_uuid != identity.avatar_uuid:
+            raise HTTPException(status_code=409, detail="Purchase reference already belongs to another avatar")
+        return {"item": _inventory_out(existing), "alreadyDelivered": True}
+
+    item = InRealmSLInventoryItem(
+        id=new_opaque_id("inv_", 18),
+        sl_avatar_uuid=identity.avatar_uuid,
+        sl_username=identity.username,
+        purchase_ref=body.purchase_ref,
+        asset_id=body.asset_id.strip(),
+        asset_url=str(body.asset_url),
+        name=body.name.strip(),
+        category=body.category.strip().lower() or "decor",
+        allow_copy=body.allow_copy,
+        deployed_count=0,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return {"item": _inventory_out(item), "alreadyDelivered": False}
+
+
+@router.post("/sl-claim")
+def claim_username_orders(
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Claim username-addressed inventory rows not yet bound to an SL avatar."""
+    rows = (
+        db.query(InRealmSLInventoryItem)
+        .filter(
+            InRealmSLInventoryItem.sl_username == identity.username,
+            InRealmSLInventoryItem.sl_avatar_uuid.is_(None),
+        )
+        .with_for_update()
+        .all()
+    )
+    for item in rows:
+        item.sl_avatar_uuid = identity.avatar_uuid
+    db.commit()
+    return {"claimed": len(rows), "items": [_inventory_out(row) for row in rows]}
+
+
+@router.get("/parcels/{parcel_uuid}/instances")
+def list_parcel_instances(
+    parcel_uuid: str,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    parcel = _parcel_uuid(parcel_uuid)
+    rows = (
+        db.query(InRealmParcelInstance)
+        .filter(InRealmParcelInstance.parcel_uuid == parcel)
+        .order_by(InRealmParcelInstance.created_at.asc())
+        .all()
+    )
+    return {"parcelUuid": parcel, "instances": [_instance_out(row) for row in rows]}
+
+
+@router.post("/parcels/{parcel_uuid}/instances", status_code=status.HTTP_201_CREATED)
+def create_parcel_instance(
+    parcel_uuid: str,
+    body: ParcelInstanceCreate,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    parcel = _parcel_uuid(parcel_uuid)
+    item = (
+        db.query(InRealmSLInventoryItem)
+        .filter(
+            InRealmSLInventoryItem.id == body.inventory_item_id,
+            InRealmSLInventoryItem.sl_avatar_uuid == identity.avatar_uuid,
+        )
+        .one_or_none()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="Inventory item not found")
+    row = InRealmParcelInstance(
+        id=new_opaque_id("ins_", 18),
+        parcel_uuid=parcel,
+        owner_avatar_uuid=identity.avatar_uuid,
+        inventory_item_id=item.id,
+        asset_id=item.asset_id,
+        asset_url=item.asset_url,
+        name=item.name,
+        allow_copy=item.allow_copy,
+        position_json=json.dumps(body.position),
+        rotation_json=json.dumps(body.rotation),
+        scale_json=json.dumps(body.scale),
+    )
+    item.deployed_count += 1
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"instance": _instance_out(row)}
+
+
+@router.post("/parcels/{parcel_uuid}/instances/{instance_id}/copy", status_code=status.HTTP_201_CREATED)
+def copy_parcel_instance(
+    parcel_uuid: str,
+    instance_id: str,
+    body: CopyInstanceIn,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    parcel = _parcel_uuid(parcel_uuid)
+    source = (
+        db.query(InRealmParcelInstance)
+        .filter(
+            InRealmParcelInstance.id == instance_id,
+            InRealmParcelInstance.parcel_uuid == parcel,
+            InRealmParcelInstance.owner_avatar_uuid == identity.avatar_uuid,
+        )
+        .one_or_none()
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    if not source.allow_copy:
+        raise HTTPException(status_code=403, detail="This inventory item does not allow copying")
+    position = json.loads(source.position_json)
+    copied_position = [float(position[i]) + float(body.offset[i]) for i in range(3)]
+    duplicate = InRealmParcelInstance(
+        id=new_opaque_id("ins_", 18),
+        parcel_uuid=parcel,
+        owner_avatar_uuid=identity.avatar_uuid,
+        inventory_item_id=source.inventory_item_id,
+        asset_id=source.asset_id,
+        asset_url=source.asset_url,
+        name=source.name,
+        allow_copy=source.allow_copy,
+        position_json=json.dumps(copied_position),
+        rotation_json=source.rotation_json,
+        scale_json=source.scale_json,
+    )
+    item = db.query(InRealmSLInventoryItem).filter(InRealmSLInventoryItem.id == source.inventory_item_id).one_or_none()
+    if item:
+        item.deployed_count += 1
+    db.add(duplicate)
+    db.commit()
+    db.refresh(duplicate)
+    return {"instance": _instance_out(duplicate)}
+
+
+@router.patch("/parcels/{parcel_uuid}/instances/{instance_id}")
+def update_parcel_instance(
+    parcel_uuid: str,
+    instance_id: str,
+    body: ParcelInstanceUpdate,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    parcel = _parcel_uuid(parcel_uuid)
+    row = (
+        db.query(InRealmParcelInstance)
+        .filter(
+            InRealmParcelInstance.id == instance_id,
+            InRealmParcelInstance.parcel_uuid == parcel,
+            InRealmParcelInstance.owner_avatar_uuid == identity.avatar_uuid,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    for field, column in (("position", "position_json"), ("rotation", "rotation_json"), ("scale", "scale_json")):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(row, column, json.dumps(value))
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+    return {"instance": _instance_out(row)}
+
+
+@router.delete("/parcels/{parcel_uuid}/instances/{instance_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_parcel_instance(
+    parcel_uuid: str,
+    instance_id: str,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> None:
+    parcel = _parcel_uuid(parcel_uuid)
+    row = (
+        db.query(InRealmParcelInstance)
+        .filter(
+            InRealmParcelInstance.id == instance_id,
+            InRealmParcelInstance.parcel_uuid == parcel,
+            InRealmParcelInstance.owner_avatar_uuid == identity.avatar_uuid,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Instance not found")
+    item = db.query(InRealmSLInventoryItem).filter(InRealmSLInventoryItem.id == row.inventory_item_id).one_or_none()
+    if item:
+        item.deployed_count = max(0, item.deployed_count - 1)
+    db.delete(row)
+    db.commit()
+
+
+@router.delete("/parcels/{parcel_uuid}/instances")
+def delete_owned_item_instances(
+    parcel_uuid: str,
+    owned_item_id: str = Query(min_length=1, max_length=64),
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    parcel = _parcel_uuid(parcel_uuid)
+    rows = (
+        db.query(InRealmParcelInstance)
+        .filter(
+            InRealmParcelInstance.parcel_uuid == parcel,
+            InRealmParcelInstance.inventory_item_id == owned_item_id,
+            InRealmParcelInstance.owner_avatar_uuid == identity.avatar_uuid,
+        )
+        .all()
+    )
+    count = len(rows)
+    for row in rows:
+        db.delete(row)
+    item = (
+        db.query(InRealmSLInventoryItem)
+        .filter(
+            InRealmSLInventoryItem.id == owned_item_id,
+            InRealmSLInventoryItem.sl_avatar_uuid == identity.avatar_uuid,
+        )
+        .one_or_none()
+    )
+    if item:
+        item.deployed_count = max(0, item.deployed_count - count)
+    db.commit()
+    return {"deleted": count}
