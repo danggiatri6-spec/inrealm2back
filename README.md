@@ -49,6 +49,9 @@ The shared `dev-owner-key-change-me` key is a development-only compatibility sho
 - `INREALM_S3_ENDPOINT_URL`: optional custom S3-compatible endpoint.
 - `INREALM_ENV=production`: enables production configuration checks.
 - `INREALM_DATA_DIR`: persistent data directory.
+- `INREALM_VIEWER_SECRET`: at least 32 characters in production; verifies the native Viewer SL identity assertion (`UUID|username|timestamp|nonce`).
+- `INREALM_CHECKOUT_SECRET`: at least 32 characters in production; verifies checkout-signed inventory entitlements.
+- `INREALM_ASSET_ALLOWED_HOSTS`: comma-separated HTTPS hostnames allowed for inventory GLB asset URLs; required in production.
 
 ### Provision an owner API key
 
@@ -60,10 +63,17 @@ Send `POST /api/v1/admin/owners` with header `X-InRealm-Provisioning-Key` and JS
 
 The response contains a random `api_key` shown once. Store it securely. The database stores only its SHA-256 hash. Revoke it with `POST /api/v1/admin/owners/{credential_id}/revoke` using the provisioning header.
 
-Never expose the provisioning key to the Viewer or browser. Never commit it to source control. Production schema changes must be applied with `alembic upgrade head` before deploying the application version. Production uses PostgreSQL, Redis and private S3-compatible object storage; local SQLite/filesystem storage is for development and tests only.
+Never expose the provisioning key to the Viewer or browser. Never commit it to source control. The SL-linked inventory and parcel-instance tables are introduced by Alembic revision `0009_sl_inventory_instances`; apply it with `alembic upgrade head` before deploying the application version. Production schema changes must be applied with `alembic upgrade head` before deploying the application version. Production uses PostgreSQL, Redis and private S3-compatible object storage; local SQLite/filesystem storage is for development and tests only.
 
 ## Documentation
 
 Start at [docs/README.md](docs/README.md). The [backend developer guide](docs/development/backend-developer-guide.md) describes the route groups, data model, critical transaction flows, security boundaries and test strategy.
 
 See [Cloud Migration and Deployment Boundary](docs/operations/migration-and-deployment.md) for migration scope, deployment boundary, known limitations and deletion acceptance gates.
+
+
+## SL-linked Inventory and parcel instances
+
+The native Viewer sends `X-InRealm-SL-Avatar-UUID`, `X-InRealm-SL-Username`, `X-InRealm-SL-Timestamp`, `X-InRealm-SL-Signature`, and `X-InRealm-SL-Nonce`. The signature uses HMAC-SHA256 over the normalized identity, timestamp, and nonce. Nonces are persisted to reject replay within the timestamp validity window. Checkout services sign `guest-orders` and `guest-purchase` entitlements with `INREALM_CHECKOUT_SECRET`; this secret must never be shipped to browser code.
+
+Important security boundary: the SL Viewer HMAC is a client assertion, not an authoritative Linden Lab identity attestation. A secret distributed in a public client can be extracted. Parcel-instance mutations also still need trusted Second Life land build-rights / group-permission validation before public production use. Do not treat the Viewer UI as an authorization boundary.
