@@ -7,6 +7,7 @@ import secrets
 import re
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -116,6 +117,9 @@ def require_sl_avatar(
         expected = hmac.new(INREALM_VIEWER_SECRET.encode("utf-8"), message, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, x_signature.strip().lower()):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL identity signature")
+        db.query(InRealmSLRequestNonce).filter(
+            InRealmSLRequestNonce.created_at < datetime.now(timezone.utc) - timedelta(minutes=10)
+        ).delete(synchronize_session=False)
         db.add(InRealmSLRequestNonce(avatar_uuid=avatar_uuid, nonce=nonce))
         try:
             db.commit()
