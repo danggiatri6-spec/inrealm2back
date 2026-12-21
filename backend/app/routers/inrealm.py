@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..config import INREALM_CHECKOUT_SECRET\nfrom ..database import get_db
 from ..models import InRealmParcelInstance, InRealmSLInventoryItem
 from ..security import SLIdentity, require_sl_avatar, new_opaque_id
 
@@ -30,7 +30,7 @@ class GuestPurchaseIn(BaseModel):
     allow_copy: bool = True
 
 
-class ParcelInstanceCreate(BaseModel):
+class GuestOrderIn(BaseModel):\n    checkout_signature: str = Field(min_length=64, max_length=64)\n    purchase_ref: str = Field(min_length=8, max_length=128)\n    sl_username: str = Field(min_length=1, max_length=64)\n    asset_id: str = Field(min_length=1, max_length=128)\n    asset_url: HttpUrl\n    name: str = Field(min_length=1, max_length=160)\n    category: str = Field(default="decor", max_length=64)\n    allow_copy: bool = True\n\n\nclass ParcelInstanceCreate(BaseModel):
     inventory_item_id: str = Field(min_length=1, max_length=64)
     position: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
@@ -45,6 +45,20 @@ class ParcelInstanceUpdate(BaseModel):
 
 class CopyInstanceIn(BaseModel):
     offset: list[float] = Field(default_factory=lambda: [0.5, 0.0, 0.0], min_length=3, max_length=3)
+
+
+def _checkout_signature(payload: str) -> str:
+    if not INREALM_CHECKOUT_SECRET:
+        return ""
+    return hmac.new(INREALM_CHECKOUT_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _verify_checkout_signature(supplied: str, payload: str) -> None:
+    if not INREALM_CHECKOUT_SECRET:
+        return
+    expected = _checkout_signature(payload)
+    if not hmac.compare_digest(expected, supplied.strip().lower()):
+        raise HTTPException(status_code=401, detail="Invalid checkout entitlement signature")
 
 
 def _parcel_uuid(value: str) -> str:
@@ -136,6 +150,53 @@ def guest_purchase(
     db.commit()
     db.refresh(item)
     return {"item": _inventory_out(item), "alreadyDelivered": False}
+
+
+
+
+@router.post("/guest-orders", status_code=status.HTTP_201_CREATED)
+def create_username_order(
+    body: GuestOrderIn,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Record a checkout-signed order awaiting first-login SL username claim."""
+    username = body.sl_username.strip().lower()
+    if not username or len(username) > 64:
+        raise HTTPException(status_code=422, detail="Invalid SL username")
+    payload = "|".join([
+        body.purchase_ref,
+        username,
+        body.asset_id.strip(),
+        str(body.asset_url),
+        body.name.strip(),
+        body.category.strip().lower() or "decor",
+        "1" if body.allow_copy else "0",
+    ])
+    _verify_checkout_signature(body.checkout_signature, payload)
+    existing = (
+        db.query(InRealmSLInventoryItem)
+        .filter(InRealmSLInventoryItem.purchase_ref == body.purchase_ref)
+        .one_or_none()
+    )
+    if existing:
+        if existing.sl_username != username:
+            raise HTTPException(status_code=409, detail="Purchase reference already belongs to another username")
+        return {"purchaseRef": existing.purchase_ref, "alreadyRecorded": True}
+    item = InRealmSLInventoryItem(
+        id=new_opaque_id("inv_", 18),
+        sl_avatar_uuid=None,
+        sl_username=username,
+        purchase_ref=body.purchase_ref,
+        asset_id=body.asset_id.strip(),
+        asset_url=str(body.asset_url),
+        name=body.name.strip(),
+        category=body.category.strip().lower() or "decor",
+        allow_copy=body.allow_copy,
+        deployed_count=0,
+    )
+    db.add(item)
+    db.commit()
+    return {"purchaseRef": item.purchase_ref, "alreadyRecorded": False}
 
 
 @router.post("/sl-claim")
