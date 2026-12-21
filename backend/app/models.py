@@ -312,6 +312,24 @@ class InRealmParcelInstance(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class InRealmParcelAccess(Base):
+    """Owner-managed build ACL for a parcel.
+
+    Parcel ownership is provisioned by a trusted InRealm owner account; it is
+    not inferred from viewer-supplied identity headers.
+    """
+
+    __tablename__ = "inrealm_parcel_access"
+
+    parcel_uuid: Mapped[str] = mapped_column(String(36), primary_key=True)
+    manager_owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    parcel_owner_avatar_uuid: Mapped[str] = mapped_column(String(36))
+    builder_avatar_uuids_json: Mapped[str] = mapped_column(Text, default="[]")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class InRealmSLRequestNonce(Base):
     """Persistent replay protection for signed viewer requests."""
 
