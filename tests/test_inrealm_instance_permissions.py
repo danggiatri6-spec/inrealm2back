@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import unittest
+import hashlib
+import hmac
 from datetime import datetime, timezone
 
 from backend.app.models import InRealmParcelInstance
@@ -38,6 +40,35 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         self.assertFalse(result["canModify"])
         self.assertEqual(result["ownedItemId"], "")
         self.assertNotIn("ownerAvatarUuid", result)
+
+    def test_checkout_entitlement_signature_is_verified(self) -> None:
+        original_secret = inrealm.INREALM_CHECKOUT_SECRET
+        inrealm.INREALM_CHECKOUT_SECRET = "checkout-secret-" + ("x" * 40)
+        payload = "purchase-123|alice.resident|asset-1|https://cdn.example.test/a.glb|Decor|decor|1"
+        signature = hmac.new(
+            inrealm.INREALM_CHECKOUT_SECRET.encode("utf-8"),
+            payload.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        try:
+            inrealm._verify_checkout_signature(signature, payload)
+            with self.assertRaises(Exception):
+                inrealm._verify_checkout_signature("0" * 64, payload)
+        finally:
+            inrealm.INREALM_CHECKOUT_SECRET = original_secret
+
+    def test_production_asset_host_allowlist(self) -> None:
+        original_env = inrealm.APP_ENV
+        original_hosts = inrealm.ASSET_ALLOWED_HOSTS
+        inrealm.APP_ENV = "production"
+        inrealm.ASSET_ALLOWED_HOSTS = {"cdn.example.test"}
+        try:
+            inrealm._validate_asset_url("https://cdn.example.test/decor.glb")
+            with self.assertRaises(Exception):
+                inrealm._validate_asset_url("https://untrusted.example.test/decor.glb")
+        finally:
+            inrealm.APP_ENV = original_env
+            inrealm.ASSET_ALLOWED_HOSTS = original_hosts
 
     def test_internal_delivery_response_keeps_owner_permissions(self) -> None:
         result = inrealm._instance_out(self.row)
