@@ -10,6 +10,7 @@ import hmac
 import json
 import re
 import uuid
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from typing import Any
 
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.orm import Session
 
-from ..config import INREALM_CHECKOUT_SECRET
+from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET
 from ..database import get_db
 from ..models import InRealmParcelInstance, InRealmSLInventoryItem
 from ..security import SLIdentity, require_sl_avatar, new_opaque_id
@@ -61,6 +62,17 @@ class ParcelInstanceUpdate(BaseModel):
 
 class CopyInstanceIn(BaseModel):
     offset: list[float] = Field(default_factory=lambda: [0.5, 0.0, 0.0], min_length=3, max_length=3)
+
+
+def _validate_asset_url(value: str) -> None:
+    parsed = urlsplit(value)
+    if parsed.username or parsed.password or not parsed.hostname:
+        raise HTTPException(status_code=422, detail="Asset URL must not contain credentials and must include a hostname")
+    if APP_ENV == "production":
+        if parsed.scheme != "https":
+            raise HTTPException(status_code=422, detail="Production asset URLs must use HTTPS")
+        if parsed.hostname.lower() not in ASSET_ALLOWED_HOSTS:
+            raise HTTPException(status_code=422, detail="Asset URL host is not in INREALM_ASSET_ALLOWED_HOSTS")
 
 
 def _checkout_signature(payload: str) -> str:
@@ -140,6 +152,7 @@ def guest_purchase(
     The checkout service must call this only after validating payment or a free
     item entitlement. purchase_ref makes retries idempotent.
     """
+    _validate_asset_url(str(body.asset_url))
     payload = "|".join([
         body.purchase_ref,
         identity.avatar_uuid,
@@ -187,6 +200,7 @@ def create_username_order(
 ) -> dict[str, Any]:
     """Record a checkout-signed order awaiting first-login SL username claim."""
     username = body.sl_username.strip().lower()
+    _validate_asset_url(str(body.asset_url))
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", username):
         raise HTTPException(status_code=422, detail="Invalid SL username")
     payload = "|".join([
