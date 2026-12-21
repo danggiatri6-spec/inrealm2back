@@ -6,6 +6,8 @@ import hashlib
 import hmac
 from datetime import datetime, timezone
 
+from fastapi import HTTPException
+
 from backend.app.models import InRealmParcelInstance
 from backend.app.routers import inrealm
 
@@ -52,7 +54,7 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         ).hexdigest()
         try:
             inrealm._verify_checkout_signature(signature, payload)
-            with self.assertRaises(Exception):
+            with self.assertRaises(HTTPException):
                 inrealm._verify_checkout_signature("0" * 64, payload)
         finally:
             inrealm.INREALM_CHECKOUT_SECRET = original_secret
