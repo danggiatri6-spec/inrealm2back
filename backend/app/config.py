@@ -1,6 +1,7 @@
 """Runtime configuration for InRealm2 Cloud."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -155,3 +156,52 @@ if APP_ENV == "production":
 
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+STREAM_TICKET_TTL = int(os.getenv("INREALM_STREAM_TICKET_TTL", "120"))
+STREAM_CREDENTIAL_TTL = int(os.getenv("INREALM_STREAM_CREDENTIAL_TTL", "900"))
+STREAM_SESSION_TTL = int(os.getenv("INREALM_STREAM_SESSION_TTL", "43200"))
+STREAM_MAX_WATCHERS = int(os.getenv("INREALM_STREAM_MAX_WATCHERS", "1"))
+STREAM_HELLO_TIMEOUT = float(os.getenv("INREALM_STREAM_HELLO_TIMEOUT", "5"))
+if STREAM_TICKET_TTL <= 0 or STREAM_CREDENTIAL_TTL <= 0 or STREAM_SESSION_TTL <= 0:
+    raise RuntimeError("INREALM_STREAM_* TTL settings must be positive")
+if STREAM_MAX_WATCHERS < 1 or STREAM_MAX_WATCHERS > 4:
+    raise RuntimeError("INREALM_STREAM_MAX_WATCHERS must be between 1 and 4")
+
+
+def _parse_ice_servers(raw: str) -> list[dict]:
+    """Parse INREALM_STREAM_ICE_SERVERS as an RTCIceServer-compatible JSON array."""
+    if not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must be valid JSON") from exc
+    if not isinstance(parsed, list):
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must be a JSON array")
+    servers: list[dict] = []
+    for entry in parsed:
+        if not isinstance(entry, dict):
+            raise RuntimeError("Each ICE server entry must be an object")
+        unknown = set(entry) - {"urls", "username", "credential"}
+        if unknown:
+            raise RuntimeError("ICE server entries only accept urls/username/credential")
+        urls = entry.get("urls")
+        if isinstance(urls, str):
+            urls = [urls]
+        if not isinstance(urls, list) or not urls or not all(
+            isinstance(url, str) and url.startswith(("stun:", "stuns:", "turn:", "turns:"))
+            for url in urls
+        ):
+            raise RuntimeError("ICE server urls must be stun:/stuns:/turn:/turns: URIs")
+        server: dict = {"urls": urls}
+        if "username" in entry:
+            server["username"] = str(entry["username"])
+        if "credential" in entry:
+            server["credential"] = str(entry["credential"])
+        servers.append(server)
+    return servers
+
+
+STREAM_ICE_SERVERS = _parse_ice_servers(os.getenv("INREALM_STREAM_ICE_SERVERS", ""))
+if APP_ENV == "production" and not STREAM_ICE_SERVERS:
+    raise RuntimeError("INREALM_STREAM_ICE_SERVERS must configure STUN/TURN in production")

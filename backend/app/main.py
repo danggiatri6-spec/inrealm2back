@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm
+from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, streams
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -62,6 +62,12 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-Gateway",
                 "description": "SL region gateway credential.",
             },
+            "StreamPublisherToken": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-InRealm-Stream-Publisher",
+                "description": "Session-scoped publisher token returned once when a stream session is created.",
+            },
         }
     )
 
@@ -77,6 +83,10 @@ def _openapi_with_auth_schemes() -> dict:
                 security = [{"GatewayToken": []}]
             elif path.startswith("/api/v1/inrealm/") and path != "/api/v1/inrealm/guest-orders":
                 security = [{"SLViewerIdentity": []}]
+            elif path in {"/api/v1/stream/sessions", "/api/v1/stream/sessions/{session_id}"}:
+                security = [{"OwnerApiKey": []}, {"OwnerBearer": []}]
+            elif path.startswith("/api/v1/stream/sessions"):
+                security = [{"OwnerApiKey": []}, {"OwnerBearer": []}, {"StreamPublisherToken": []}]
             elif (
                 path.startswith("/api/v1/scenes")
                 or path.startswith("/api/v1/gateways")
@@ -105,6 +115,7 @@ def _openapi_with_auth_schemes() -> dict:
                             "x-inrealm-sl-timestamp",
                             "x-inrealm-sl-signature",
                             "x-inrealm-sl-nonce",
+                            "x-inrealm-stream-publisher",
                         }
                     )
                 ]
@@ -227,6 +238,27 @@ OPENAPI_ERROR_RESPONSES = {
         404: "Asset grant is invalid, expired, revoked, or no longer in scope.",
     },
     ("GET", "/api/health/ready"): {503: "A required readiness dependency is unavailable."},
+    ("POST", "/api/v1/stream/sessions"): {401: "Owner authentication failed."},
+    ("GET", "/api/v1/stream/sessions"): {401: "Owner authentication failed."},
+    ("GET", "/api/v1/stream/sessions/{session_id}"): {401: "Owner authentication failed.", 404: "Stream session not found."},
+    ("POST", "/api/v1/stream/sessions/{session_id}/view-tickets"): {
+        401: "Owner or publisher authentication failed.",
+        404: "Stream session not found.",
+        409: "Stream session has ended.",
+    },
+    ("POST", "/api/v1/stream/tickets/{ticket}/redeem"): {
+        404: "Ticket is invalid, expired, revoked, or already redeemed.",
+        410: "Stream session has ended.",
+    },
+    ("POST", "/api/v1/stream/sessions/{session_id}/revoke-viewers"): {
+        401: "Owner or publisher authentication failed.",
+        404: "Stream session not found.",
+        409: "Stream session has ended.",
+    },
+    ("POST", "/api/v1/stream/sessions/{session_id}/close"): {
+        401: "Owner or publisher authentication failed.",
+        404: "Stream session not found.",
+    },
 }
 
 
@@ -260,6 +292,7 @@ app.add_middleware(
         "X-InRealm-SL-Timestamp",
         "X-InRealm-SL-Signature",
         "X-InRealm-SL-Nonce",
+        "X-InRealm-Stream-Publisher",
     ],
 )
 
@@ -271,6 +304,7 @@ app.include_router(inrealm.router)
 app.include_router(preview.router)
 app.include_router(packs.router)
 app.include_router(deployments.router)
+app.include_router(streams.router)
 
 
 
