@@ -338,8 +338,18 @@ async def digest_lock_unavailable(request: Request, exc: DigestLockUnavailable):
 
 
 @app.on_event("startup")
-def on_startup() -> None:
+async def on_startup() -> None:
     init_db()
+    from .services.stream_signaling import start_signaling_hub
+
+    await start_signaling_hub()
+
+
+@app.on_event("shutdown")
+async def on_shutdown() -> None:
+    from .services.stream_signaling import stop_signaling_hub
+
+    await stop_signaling_hub()
 
 
 @app.get("/api/health/live")

@@ -162,10 +162,16 @@ STREAM_CREDENTIAL_TTL = int(os.getenv("INREALM_STREAM_CREDENTIAL_TTL", "900"))
 STREAM_SESSION_TTL = int(os.getenv("INREALM_STREAM_SESSION_TTL", "43200"))
 STREAM_MAX_WATCHERS = int(os.getenv("INREALM_STREAM_MAX_WATCHERS", "1"))
 STREAM_HELLO_TIMEOUT = float(os.getenv("INREALM_STREAM_HELLO_TIMEOUT", "5"))
+# The server tells clients this heartbeat interval; watchers that stay silent for
+# STREAM_WATCHER_IDLE_SECONDS are treated as dead and their slot is released.
+STREAM_HEARTBEAT_SECONDS = float(os.getenv("INREALM_STREAM_HEARTBEAT_SECONDS", "20"))
+STREAM_WATCHER_IDLE_SECONDS = float(os.getenv("INREALM_STREAM_WATCHER_IDLE_SECONDS", str(STREAM_HEARTBEAT_SECONDS * 3)))
 if STREAM_TICKET_TTL <= 0 or STREAM_CREDENTIAL_TTL <= 0 or STREAM_SESSION_TTL <= 0:
     raise RuntimeError("INREALM_STREAM_* TTL settings must be positive")
 if STREAM_MAX_WATCHERS < 1 or STREAM_MAX_WATCHERS > 4:
     raise RuntimeError("INREALM_STREAM_MAX_WATCHERS must be between 1 and 4")
+if STREAM_HEARTBEAT_SECONDS <= 0 or STREAM_WATCHER_IDLE_SECONDS < STREAM_HEARTBEAT_SECONDS:
+    raise RuntimeError("INREALM_STREAM_WATCHER_IDLE_SECONDS must be >= INREALM_STREAM_HEARTBEAT_SECONDS > 0")
 
 
 def _parse_ice_servers(raw: str) -> list[dict]:

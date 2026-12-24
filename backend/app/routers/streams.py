@@ -63,13 +63,13 @@ def _signaling_url(session_id: str) -> str:
     return f"{ws_base}/api/v1/stream/sessions/{session_id}/signal"
 
 
-def _session_out(session: StreamSession) -> dict[str, Any]:
+async def _session_out(session: StreamSession) -> dict[str, Any]:
     return {
         "id": session.id,
         "status": _effective_status(session),
         "quality_preset": session.quality_preset,
         "max_watchers": session.max_watchers,
-        "connected_watchers": sig.signaling_hub.watcher_count(session.id),
+        "connected_watchers": await sig.signaling_hub.total_watcher_count(session.id),
         "created_at": session.created_at,
         "activated_at": session.activated_at,
         "ended_at": session.ended_at,
@@ -105,7 +105,7 @@ def require_session_control(
 
 
 @router.post("/sessions", response_model=StreamSessionCreated, status_code=status.HTTP_201_CREATED)
-def create_stream_session(
+async def create_stream_session(
     body: StreamSessionCreate,
     owner_id: str = Depends(require_owner),
     db: Session = Depends(get_db),
@@ -125,11 +125,11 @@ def create_stream_session(
     db.add(session)
     db.commit()
     db.refresh(session)
-    return StreamSessionCreated(publisher_token=raw_publisher_token, **_session_out(session))
+    return StreamSessionCreated(publisher_token=raw_publisher_token, **await _session_out(session))
 
 
 @router.get("/sessions", response_model=list[StreamSessionOut])
-def list_stream_sessions(
+async def list_stream_sessions(
     limit: int = Query(default=20, ge=1, le=50),
     owner_id: str = Depends(require_owner),
     db: Session = Depends(get_db),
@@ -141,16 +141,16 @@ def list_stream_sessions(
         .limit(limit)
         .all()
     )
-    return [_session_out(row) for row in rows]
+    return [await _session_out(row) for row in rows]
 
 
 @router.get("/sessions/{session_id}", response_model=StreamSessionOut)
-def get_stream_session(
+async def get_stream_session(
     session_id: str,
     owner_id: str = Depends(require_owner),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return _session_out(_get_owned_session(session_id, owner_id, db))
+    return await _session_out(_get_owned_session(session_id, owner_id, db))
 
 
 @router.post(
@@ -282,7 +282,12 @@ async def revoke_stream_viewers(
         .execution_options(synchronize_session=False)
     )
     db.commit()
-    await sig.signaling_hub.disconnect_watchers(session.id)
+    hub = sig.signaling_hub
+    # Serialize the revoke sweep with any WebSocket that is mid-handshake: a
+    # connection waiting on this lock re-checks the database afterwards and
+    # sees the revoked credential / ended session instead of slipping through.
+    async with hub.session_lock(session.id):
+        await hub.disconnect_watchers(session.id)
     return StreamRevokeOut(session_id=session.id, revoked_at=now)
 
 
@@ -297,8 +302,10 @@ async def close_stream_session(
         session.ended_at = now
         db.commit()
         db.refresh(session)
-        await sig.signaling_hub.end_session(session.id, reason="closed")
-    return _session_out(session)
+        hub = sig.signaling_hub
+        async with hub.session_lock(session.id):
+            await hub.end_session(session.id, reason="closed")
+    return await _session_out(session)
 
 
 # --------------------------------------------------------------------------
@@ -306,8 +313,13 @@ async def close_stream_session(
 # --------------------------------------------------------------------------
 
 
-def _authenticate_ws(session_id: str, role: str, credential: str) -> tuple[str, str]:
-    """Validate a signaling hello. Returns (error_code, reason) or ("", "")."""
+def _authorize_ws(session_id: str, role: str, credential: str) -> tuple[dict[str, Any] | None, str, str]:
+    """Fully validate a signaling hello against current database state.
+
+    Returns (info, error_code, reason). Must be called while holding the hub's
+    per-session lock so a concurrent revoke/close can not interleave between
+    this check and registration.
+    """
     from ..database import SessionLocal
 
     db = SessionLocal()
@@ -315,20 +327,20 @@ def _authenticate_ws(session_id: str, role: str, credential: str) -> tuple[str, 
         now = _now()
         session = db.get(StreamSession, session_id)
         if session is None:
-            return "unknown_session", "session_not_found"
+            return None, "unknown_session", "session_not_found"
         if _effective_status(session, now) == "ended":
-            return "session_ended", "session_ended"
+            return None, "session_ended", "session_ended"
 
         presented_hash = hash_token(credential)
         if role == "publisher":
             if not hmac.compare_digest(presented_hash, session.publisher_token_hash):
-                return "unauthorized", "invalid_publisher_token"
+                return None, "unauthorized", "invalid_publisher_token"
             session.status = "live"
             if session.activated_at is None:
                 session.activated_at = now
             session.last_publisher_seen_at = now
             db.commit()
-            return "", ""
+            return {"role": "publisher", "status": "live"}, "", ""
 
         credential_row = (
             db.query(StreamViewCredential)
@@ -336,42 +348,19 @@ def _authenticate_ws(session_id: str, role: str, credential: str) -> tuple[str, 
             .one_or_none()
         )
         if credential_row is None or credential_row.session_id != session.id:
-            return "unauthorized", "invalid_view_credential"
+            return None, "unauthorized", "invalid_view_credential"
         if credential_row.revoked or _aware(credential_row.expires_at) <= now:
-            return "unauthorized", "expired_view_credential"
+            return None, "unauthorized", "expired_view_credential"
         if session.viewers_revoked_at is not None and _aware(credential_row.created_at) <= _aware(session.viewers_revoked_at):
-            return "unauthorized", "viewers_revoked"
+            return None, "unauthorized", "viewers_revoked"
         credential_row.last_seen_at = now
         db.commit()
-        return "", ""
-    finally:
-        db.close()
-
-
-def _load_session_limits(session_id: str, role: str, credential: str) -> dict[str, Any] | None:
-    """After successful authentication, reload max_watchers/status for registration."""
-    from ..database import SessionLocal
-
-    db = SessionLocal()
-    try:
-        session = db.get(StreamSession, session_id)
-        if session is None:
-            return None
-        now = _now()
-        info: dict[str, Any] = {
+        return {
+            "role": "watcher",
+            "watcher_id": credential_row.id,
             "max_watchers": session.max_watchers,
             "status": _effective_status(session, now),
-        }
-        if role == "watcher":
-            row = (
-                db.query(StreamViewCredential)
-                .filter(StreamViewCredential.credential_hash == hash_token(credential))
-                .one_or_none()
-            )
-            if row is None:
-                return None
-            info["watcher_id"] = row.id
-        return info
+        }, "", ""
     finally:
         db.close()
 
@@ -415,59 +404,80 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
         await _close_quietly(websocket, sig.CLOSE_UNAUTHORIZED, "invalid_hello")
         return
 
-    error_code, reason = _authenticate_ws(session_id, role, credential)
-    if error_code:
-        code = {
-            "unknown_session": sig.CLOSE_NOT_FOUND,
-            "session_ended": sig.CLOSE_SESSION_ENDED,
-        }.get(error_code, sig.CLOSE_UNAUTHORIZED)
-        await _close_quietly(websocket, code, reason)
-        return
-
-    limits = _load_session_limits(session_id, role, credential)
-    if limits is None:
-        await _close_quietly(websocket, sig.CLOSE_UNAUTHORIZED, "unauthorized")
-        return
-
     hub = sig.signaling_hub
-    if role == "publisher":
-        conn, existing_watchers = await hub.register_publisher(session_id, websocket)
-        await conn.send(
-            "hello_ok",
-            {
-                "role": "publisher",
-                "session_id": session_id,
-                "status": "live",
-                "ice_servers": list(STREAM_ICE_SERVERS),
-                "heartbeat_seconds": sig.HEARTBEAT_SECONDS,
-            },
-        )
-        if existing_watchers:
-            await hub.notify_publisher_joined(session_id)
-            for watcher in existing_watchers:
-                await conn.send("watcher_joined", {"watcher_id": watcher.client_id})
-    else:
-        watcher_id = limits["watcher_id"]
-        conn = await hub.register_watcher(session_id, watcher_id, websocket, limits["max_watchers"])
-        if conn is None:
-            await _close_quietly(websocket, sig.CLOSE_TOO_MANY_WATCHERS, "too_many_watchers")
-            return
-        await conn.send(
-            "hello_ok",
-            {
-                "role": "watcher",
-                "session_id": session_id,
-                "status": limits["status"],
-                "watcher_id": watcher_id,
-                "ice_servers": list(STREAM_ICE_SERVERS),
-                "heartbeat_seconds": sig.HEARTBEAT_SECONDS,
-            },
-        )
+    conn = None
+    reject: tuple[int, str] | None = None
+    # Authorization + registration happen under one per-session lock. revoke
+    # and close take the same lock after committing the database change, so a
+    # hello can never be accepted on a credential revoked in between.
+    async with hub.session_lock(session_id):
+        limits, error_code, reason = _authorize_ws(session_id, role, credential)
+        if error_code or limits is None:
+            code = {
+                "unknown_session": sig.CLOSE_NOT_FOUND,
+                "session_ended": sig.CLOSE_SESSION_ENDED,
+            }.get(error_code or "", sig.CLOSE_UNAUTHORIZED)
+            reject = (code, reason)
+        elif role == "publisher":
+            conn, existing_watchers = await hub.register_publisher(session_id, websocket)
+            await conn.send(
+                "hello_ok",
+                {
+                    "role": "publisher",
+                    "session_id": session_id,
+                    "status": "live",
+                    "ice_servers": list(STREAM_ICE_SERVERS),
+                    "heartbeat_seconds": sig.HEARTBEAT_SECONDS,
+                },
+            )
+            if existing_watchers:
+                await hub.notify_publisher_joined(session_id)
+                for watcher_id in existing_watchers:
+                    await conn.send("watcher_joined", {"watcher_id": watcher_id})
+        else:
+            watcher_id = limits["watcher_id"]
+            try:
+                conn = await hub.register_watcher(session_id, watcher_id, websocket, limits["max_watchers"])
+            except Exception:
+                # Capacity store (Redis) unavailable: fail closed with a
+                # retryable close code rather than admitting an uncounted watcher.
+                reject = (1013, "signaling_capacity_unavailable")
+                conn = None
+            if reject is not None:
+                pass
+            elif conn is None:
+                reject = (sig.CLOSE_TOO_MANY_WATCHERS, "too_many_watchers")
+            else:
+                await conn.send(
+                    "hello_ok",
+                    {
+                        "role": "watcher",
+                        "session_id": session_id,
+                        "status": limits["status"],
+                        "watcher_id": watcher_id,
+                        "ice_servers": list(STREAM_ICE_SERVERS),
+                        "heartbeat_seconds": sig.HEARTBEAT_SECONDS,
+                    },
+                )
+    if reject is not None:
+        await _close_quietly(websocket, reject[0], reject[1])
+        return
+    assert conn is not None
 
     # 2. Relay loop.
     try:
         while True:
-            message = await websocket.receive()
+            if conn.role == "watcher":
+                # Watchers must send ping (or other) frames within the idle
+                # window; dead mobile sockets are dropped and free their slot.
+                try:
+                    message = await asyncio.wait_for(websocket.receive(), timeout=sig.WATCHER_IDLE_SECONDS)
+                except asyncio.TimeoutError:
+                    await conn.send("error", {"code": "heartbeat_timeout", "message": "Heartbeat timeout"})
+                    await conn.close(sig.CLOSE_HEARTBEAT_TIMEOUT, "heartbeat_timeout")
+                    break
+            else:
+                message = await websocket.receive()
             if message.get("type") == "websocket.disconnect":
                 break
             raw = message.get("text")
@@ -479,6 +489,7 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
                 await conn.send("error", {"code": "rate_limited", "message": "Too many signaling messages"})
                 await conn.close(sig.CLOSE_POLICY_VIOLATION, "rate_limited")
                 break
+            await hub.touch_presence(conn)
             try:
                 message_type, payload = sig.parse_envelope(raw)
                 if message_type == "ping":

@@ -1,7 +1,9 @@
 """Mobile Web Stream Gateway: sessions, tickets, and signaling tests."""
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -548,6 +550,84 @@ class StreamGatewayTestCase(unittest.TestCase):
                 first.__exit__(None, None, None)
             except Exception:
                 pass
+
+    def test_idle_watcher_times_out_and_frees_slot(self) -> None:
+        data, watch = self._session_and_watch(max_watchers=1)
+        url = f"/api/v1/stream/sessions/{data['id']}/signal"
+        with self.client.websocket_connect(url) as publisher:
+            publisher.send_json(_hello("publisher", data["publisher_token"]))
+            self.assertEqual(publisher.receive_json()["type"], "hello_ok")
+            with patch("backend.app.routers.streams.sig.WATCHER_IDLE_SECONDS", 0.25):
+                with self.client.websocket_connect(url) as watcher:
+                    watcher.send_json(_hello("watcher", watch["view_credential"]))
+                    self.assertEqual(watcher.receive_json()["type"], "hello_ok")
+                    self.assertEqual(publisher.receive_json()["type"], "watcher_joined")
+                    error = watcher.receive_json()
+                    self.assertEqual(error["type"], "error")
+                    self.assertEqual(error["payload"]["code"], "heartbeat_timeout")
+                    self.assertEqual(self._expect_closed(watcher), sig.CLOSE_HEARTBEAT_TIMEOUT)
+            left = publisher.receive_json()
+            self.assertEqual(left["type"], "watcher_left")
+            self.assertIn("watcher_id", left["payload"])
+            status = self.client.get(f"/api/v1/stream/sessions/{data['id']}", headers=self.owner_a).json()
+            self.assertEqual(status["connected_watchers"], 0)
+            # The released slot can be used again by the same (still valid) credential.
+            with self.client.websocket_connect(url) as watcher2:
+                watcher2.send_json(_hello("watcher", watch["view_credential"]))
+                self.assertEqual(watcher2.receive_json()["type"], "hello_ok")
+                self.assertEqual(publisher.receive_json()["type"], "watcher_joined")
+
+    def test_revoke_serializes_with_inflight_watcher_registration(self) -> None:
+        data, watch = self._session_and_watch(max_watchers=1)
+        url = f"/api/v1/stream/sessions/{data['id']}/signal"
+        from backend.app.routers import streams as stream_router
+
+        hub = stream_router.sig.signaling_hub
+        original_sweep = hub.sweep_stale
+        entered = threading.Event()
+
+        async def slow_sweep(session_id=None, now=None):
+            if not entered.is_set():
+                entered.set()
+                await asyncio.sleep(0.3)
+            return await original_sweep(session_id=session_id, now=now)
+
+        hub.sweep_stale = slow_sweep
+        result: dict = {}
+
+        def run_watcher() -> None:
+            try:
+                with self.client.websocket_connect(url) as ws:
+                    ws.send_json(_hello("watcher", watch["view_credential"]))
+                    frames = []
+                    try:
+                        while True:
+                            frames.append(ws.receive_json())
+                    except WebSocketDisconnect as exc:
+                        result["frames"] = frames
+                        result["code"] = exc.code
+            except Exception as exc:  # pragma: no cover - diagnostic path
+                result["error"] = exc
+
+        thread = threading.Thread(target=run_watcher)
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(3.0), "watcher registration never entered the hub")
+            # Revoke commits while the watcher hello is mid-registration and
+            # holds the per-session lock; the watcher must still be kicked.
+            revoked = self.client.post(
+                f"/api/v1/stream/sessions/{data['id']}/revoke-viewers", headers=self.owner_a
+            )
+            self.assertEqual(revoked.status_code, 200, revoked.text)
+            thread.join(5.0)
+            self.assertFalse(thread.is_alive())
+        finally:
+            hub.sweep_stale = original_sweep
+        self.assertNotIn("error", result)
+        self.assertEqual(result.get("code"), sig.CLOSE_UNAUTHORIZED)
+        self.assertIn("viewers_revoked", [frame["type"] for frame in result.get("frames", [])])
+        status = self.client.get(f"/api/v1/stream/sessions/{data['id']}", headers=self.owner_a).json()
+        self.assertEqual(status["connected_watchers"], 0)
 
     def test_hub_isolated_between_tests(self) -> None:
         # Guard against leaking the real process-wide hub into assertions.

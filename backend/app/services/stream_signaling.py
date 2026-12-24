@@ -1,24 +1,51 @@
-"""In-process WebRTC signaling hub for Mobile Web Stream (v1).
+"""WebRTC signaling hub for Mobile Web Stream (v1).
 
 The hub only relays small JSON signaling messages between the Stream Sidecar
 (publisher) and phone browsers (watchers). It never sees, buffers or stores
-media. Live sockets are process-local; see the gateway contract for the
-multi-process production note.
+media.
+
+Two deployments are supported:
+
+* **Single process** (default, no ``INREALM_REDIS_URL``): connections live in
+  process-local channels.
+* **Multiple workers / instances** (``RedisSignalingHub``): each worker keeps
+  its own sockets and shares watcher/publisher presence plus relay events over
+  Redis Pub/Sub, so a publisher connected to worker A and a watcher connected
+  to worker B can still complete offer/answer/ICE.
+
+Lifecycle rules:
+
+* Registration happens under a per-session lock and callers must re-check the
+  session/credential state from the database while holding it (see the router).
+  ``revoke-viewers`` and ``close`` also take that lock, so a connection can not
+  slip in between a revocation and the disconnect sweep.
+* Watchers must send application ``ping`` frames (or any signaling frame) at
+  least once per ``WATCHER_IDLE_SECONDS``. Idle watcher sockets are closed and
+  their slot is released; the publisher receives ``watcher_left``.
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
+import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
+
+from ..config import (
+    REDIS_URL,
+    STREAM_HEARTBEAT_SECONDS,
+    STREAM_WATCHER_IDLE_SECONDS,
+)
 
 ENVELOPE_VERSION = 1
 MAX_SDP_BYTES = 64 * 1024
 MAX_CONTROL_BYTES = 16 * 1024
 RATE_WINDOW_SECONDS = 10.0
 RATE_MAX_MESSAGES = 120
-HEARTBEAT_SECONDS = 20
+HEARTBEAT_SECONDS = STREAM_HEARTBEAT_SECONDS
+WATCHER_IDLE_SECONDS = STREAM_WATCHER_IDLE_SECONDS
 
 CLOSE_POLICY_VIOLATION = 1008
 CLOSE_UNAUTHORIZED = 4401
@@ -27,6 +54,7 @@ CLOSE_HELLO_TIMEOUT = 4408
 CLOSE_TOO_MANY_WATCHERS = 4409
 CLOSE_SESSION_ENDED = 4410
 CLOSE_PUBLISHER_REPLACED = 4000
+CLOSE_HEARTBEAT_TIMEOUT = 1001
 
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
 PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result"})
@@ -35,6 +63,27 @@ CANDIDATE_KEYS = frozenset({"candidate", "sdpMid", "sdpMLineIndex", "usernameFra
 MAX_CANDIDATE_BYTES = 4096
 MAX_SDP_BYTES_FIELD = MAX_SDP_BYTES
 MAX_ID_BYTES = 160
+
+REDIS_SIGNAL_CHANNEL = "inrealm:stream:signal"
+REDIS_KEY_PREFIX = "inrealm:stream"
+
+# Atomically prune expired watcher entries, check capacity and add a watcher.
+# KEYS: watchers zset, watcher->instance hash. ARGV: now_ms, max_watchers,
+# expires_at_ms, watcher_id, instance_id, key_ttl_ms.
+_WATCHER_JOIN_SCRIPT = """
+local now_ms = tonumber(ARGV[1])
+local max_watchers = tonumber(ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now_ms)
+if redis.call('ZCARD', KEYS[1]) >= max_watchers then
+    return 0
+end
+redis.call('ZADD', KEYS[1], tonumber(ARGV[3]), ARGV[4])
+redis.call('HSET', KEYS[2], ARGV[4], ARGV[5])
+local ttl_ms = tonumber(ARGV[6])
+redis.call('PEXPIRE', KEYS[1], ttl_ms)
+redis.call('PEXPIRE', KEYS[2], ttl_ms)
+return 1
+"""
 
 
 class SignalingError(Exception):
@@ -131,9 +180,11 @@ class Connection:
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     window_started: float = field(default_factory=time.monotonic)
     window_count: int = 0
+    last_seen: float = field(default_factory=time.monotonic)
 
     def allow_message(self) -> bool:
         now = time.monotonic()
+        self.last_seen = now
         if now - self.window_started >= RATE_WINDOW_SECONDS:
             self.window_started = now
             self.window_count = 0
@@ -168,15 +219,319 @@ class _Channel:
     watchers: dict[str, Connection] = field(default_factory=dict)
 
 
-class SignalingHub:
-    """Routes signaling between one publisher and up to N watchers per session."""
+# ---------------------------------------------------------------------------
+# Presence / relay buses
+# ---------------------------------------------------------------------------
+
+
+class InMemorySignalingBus:
+    """Shared bus + presence store for running several hubs in one process.
+
+    Used by tests to exercise the multi-worker code path without Redis. The
+    API mirrors :class:`RedisSignalingBus`.
+    """
 
     def __init__(self) -> None:
+        self._hubs: list["SignalingHub"] = []
+        self._watchers: dict[str, dict[str, tuple[str, float]]] = {}
+        self._publishers: dict[str, tuple[str, float]] = {}
+
+    def attach(self, hub: "SignalingHub") -> None:
+        if hub not in self._hubs:
+            self._hubs.append(hub)
+
+    async def publish(self, event: dict[str, Any]) -> None:
+        for hub in list(self._hubs):
+            await hub.handle_bus_event(event)
+
+    async def watcher_join(self, session_id: str, watcher_id: str, instance_id: str, max_watchers: int, expires_at_ms: float) -> bool:
+        now_ms = time.time() * 1000
+        session = self._watchers.setdefault(session_id, {})
+        for wid, (_, expiry) in list(session.items()):
+            if expiry <= now_ms:
+                session.pop(wid, None)
+        if watcher_id not in session and len(session) >= max_watchers:
+            return False
+        session[watcher_id] = (instance_id, expires_at_ms)
+        return True
+
+    async def watcher_touch(self, session_id: str, watcher_id: str, expires_at_ms: float) -> None:
+        session = self._watchers.get(session_id)
+        if session and watcher_id in session:
+            session[watcher_id] = (session[watcher_id][0], expires_at_ms)
+
+    async def watcher_remove(self, session_id: str, watcher_id: str) -> None:
+        session = self._watchers.get(session_id)
+        if session:
+            session.pop(watcher_id, None)
+
+    async def watcher_instance(self, session_id: str, watcher_id: str) -> str | None:
+        self._prune(session_id)
+        session = self._watchers.get(session_id) or {}
+        entry = session.get(watcher_id)
+        return entry[0] if entry else None
+
+    async def watcher_ids(self, session_id: str) -> list[str]:
+        self._prune(session_id)
+        return list((self._watchers.get(session_id) or {}).keys())
+
+    async def watcher_count(self, session_id: str) -> int:
+        self._prune(session_id)
+        return len(self._watchers.get(session_id) or {})
+
+    async def publisher_set(self, session_id: str, instance_id: str, ttl_ms: float) -> None:
+        self._publishers[session_id] = (instance_id, time.time() * 1000 + ttl_ms)
+
+    async def publisher_touch(self, session_id: str, instance_id: str, ttl_ms: float) -> None:
+        entry = self._publishers.get(session_id)
+        if entry and entry[0] == instance_id:
+            self._publishers[session_id] = (instance_id, time.time() * 1000 + ttl_ms)
+
+    async def publisher_get(self, session_id: str) -> str | None:
+        entry = self._publishers.get(session_id)
+        if not entry or entry[1] <= time.time() * 1000:
+            self._publishers.pop(session_id, None)
+            return None
+        return entry[0]
+
+    async def publisher_clear(self, session_id: str, instance_id: str) -> None:
+        entry = self._publishers.get(session_id)
+        if entry and entry[0] == instance_id:
+            self._publishers.pop(session_id, None)
+
+    async def clear_session(self, session_id: str) -> None:
+        self._watchers.pop(session_id, None)
+        self._publishers.pop(session_id, None)
+
+    def _prune(self, session_id: str) -> None:
+        now_ms = time.time() * 1000
+        session = self._watchers.get(session_id)
+        if not session:
+            return
+        for wid, (_, expiry) in list(session.items()):
+            if expiry <= now_ms:
+                session.pop(wid, None)
+        if not session:
+            self._watchers.pop(session_id, None)
+
+
+class RedisSignalingBus:
+    """Redis Pub/Sub + presence backend for multi-worker signaling.
+
+    ``client`` must be an async Redis-compatible client (``redis.asyncio`` or
+    ``fakeredis.aioredis`` in tests) with ``decode_responses=True``.
+    """
+
+    def __init__(self, client: Any, channel: str = REDIS_SIGNAL_CHANNEL) -> None:
+        self.client = client
+        self.channel = channel
+        self.hub: SignalingHub | None = None
+        self._task: asyncio.Task | None = None
+        self._pubsub: Any = None
+        self._lua_supported = True
+
+    def attach(self, hub: "SignalingHub") -> None:
+        self.hub = hub
+
+    async def start(self) -> None:
+        if self._task is not None:
+            return
+        self._task = asyncio.create_task(self._reader())
+        # Wait briefly until the pubsub subscription is active so startup does
+        # not drop cross-worker events immediately after boot.
+        for _ in range(50):
+            if self._pubsub is not None and getattr(self._pubsub, "channels", None):
+                break
+            await asyncio.sleep(0.02)
+
+    async def _reader(self) -> None:
+        """Consume pub/sub messages, reconnecting with backoff after Redis drops."""
+        while True:
+            pubsub = self.client.pubsub()
+            self._pubsub = pubsub
+            try:
+                await pubsub.subscribe(self.channel)
+                while True:
+                    message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    if message is None:
+                        continue
+                    if message.get("type") != "message":
+                        continue
+                    try:
+                        event = json.loads(message["data"])
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                    if self.hub is not None and isinstance(event, dict):
+                        await self.hub.handle_bus_event(event)
+            except asyncio.CancelledError:
+                try:
+                    await pubsub.aclose()
+                except Exception:
+                    pass
+                raise
+            except Exception:
+                # Dropped Redis connection: close this pubsub and reconnect.
+                try:
+                    await pubsub.aclose()
+                except Exception:
+                    pass
+                await asyncio.sleep(1.0)
+
+    async def stop(self) -> None:
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        pubsub, self._pubsub = self._pubsub, None
+        if pubsub is not None:
+            try:
+                await pubsub.unsubscribe(self.channel)
+                await pubsub.aclose()
+            except Exception:
+                pass
+
+    async def publish(self, event: dict[str, Any]) -> None:
+        await self.client.publish(self.channel, json.dumps(event, separators=(",", ":")))
+
+    @staticmethod
+    def _keys(session_id: str) -> tuple[str, str, str]:
+        prefix = f"{REDIS_KEY_PREFIX}:{session_id}"
+        return f"{prefix}:watchers", f"{prefix}:watcher_instances", f"{prefix}:publisher"
+
+    async def watcher_join(self, session_id: str, watcher_id: str, instance_id: str, max_watchers: int, expires_at_ms: float) -> bool:
+        wkey, ikey, _ = self._keys(session_id)
+        now_ms = int(time.time() * 1000)
+        ttl_ms = max(1000, int(WATCHER_IDLE_SECONDS * 1000 * 2))
+        if self._lua_supported:
+            try:
+                joined = await self.client.eval(
+                    _WATCHER_JOIN_SCRIPT, 2, wkey, ikey,
+                    now_ms, max_watchers, int(expires_at_ms), watcher_id, instance_id, ttl_ms,
+                )
+                return bool(int(joined))
+            except Exception:
+                self._lua_supported = False
+        await self.client.zremrangebyscore(wkey, "-inf", now_ms)
+        if int(await self.client.zcard(wkey)) >= max_watchers:
+            return False
+        await self.client.zadd(wkey, {watcher_id: expires_at_ms})
+        await self.client.hset(ikey, watcher_id, instance_id)
+        await self.client.pexpire(wkey, ttl_ms)
+        await self.client.pexpire(ikey, ttl_ms)
+        return True
+
+    async def watcher_touch(self, session_id: str, watcher_id: str, expires_at_ms: float) -> None:
+        wkey, ikey, _ = self._keys(session_id)
+        ttl_ms = max(1000, int(WATCHER_IDLE_SECONDS * 1000 * 2))
+        try:
+            await self.client.zadd(wkey, {watcher_id: expires_at_ms}, xx=True)
+            await self.client.pexpire(wkey, ttl_ms)
+            await self.client.pexpire(ikey, ttl_ms)
+        except Exception:
+            pass
+
+    async def watcher_remove(self, session_id: str, watcher_id: str) -> None:
+        wkey, ikey, _ = self._keys(session_id)
+        await self.client.zrem(wkey, watcher_id)
+        await self.client.hdel(ikey, watcher_id)
+
+    async def watcher_instance(self, session_id: str, watcher_id: str) -> str | None:
+        wkey, ikey, _ = self._keys(session_id)
+        await self.client.zremrangebyscore(wkey, "-inf", int(time.time() * 1000))
+        value = await self.client.hget(ikey, watcher_id)
+        return value if isinstance(value, str) and value else None
+
+    async def watcher_ids(self, session_id: str) -> list[str]:
+        wkey, ikey, _ = self._keys(session_id)
+        await self.client.zremrangebyscore(wkey, "-inf", int(time.time() * 1000))
+        ids = await self.client.zrange(wkey, 0, -1)
+        return [item for item in ids if isinstance(item, str)]
+
+    async def watcher_count(self, session_id: str) -> int:
+        wkey, _, _ = self._keys(session_id)
+        await self.client.zremrangebyscore(wkey, "-inf", int(time.time() * 1000))
+        return int(await self.client.zcard(wkey))
+
+    async def publisher_set(self, session_id: str, instance_id: str, ttl_ms: float) -> None:
+        _, _, pkey = self._keys(session_id)
+        await self.client.set(pkey, instance_id, px=max(1000, int(ttl_ms)))
+
+    async def publisher_touch(self, session_id: str, instance_id: str, ttl_ms: float) -> None:
+        _, _, pkey = self._keys(session_id)
+        try:
+            if await self.client.get(pkey) == instance_id:
+                await self.client.pexpire(pkey, max(1000, int(ttl_ms)))
+        except Exception:
+            pass
+
+    async def publisher_get(self, session_id: str) -> str | None:
+        _, _, pkey = self._keys(session_id)
+        value = await self.client.get(pkey)
+        return value if isinstance(value, str) and value else None
+
+    async def publisher_clear(self, session_id: str, instance_id: str) -> None:
+        _, _, pkey = self._keys(session_id)
+        try:
+            if await self.client.get(pkey) == instance_id:
+                await self.client.delete(pkey)
+        except Exception:
+            pass
+
+    async def clear_session(self, session_id: str) -> None:
+        wkey, ikey, pkey = self._keys(session_id)
+        await self.client.delete(wkey, ikey, pkey)
+
+
+# ---------------------------------------------------------------------------
+# Hub
+# ---------------------------------------------------------------------------
+
+
+class SignalingHub:
+    """Routes signaling between one publisher and up to N watchers per session.
+
+    When ``bus`` is provided the hub works as one worker of a multi-instance
+    deployment; otherwise all state stays in this process.
+    """
+
+    def __init__(
+        self,
+        bus: Any = None,
+        instance_id: str | None = None,
+        watcher_idle_seconds: float | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
         self._channels: dict[str, _Channel] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self.bus = bus
+        self.instance_id = instance_id or uuid.uuid4().hex
+        self._watcher_idle_seconds = WATCHER_IDLE_SECONDS if watcher_idle_seconds is None else watcher_idle_seconds
+        self._clock = clock or time.monotonic
+        if bus is not None:
+            bus.attach(self)
+
+    # -- introspection ----------------------------------------------------
+
+    def session_lock(self, session_id: str) -> asyncio.Lock:
+        """Per-session lock serializing registration against revoke/close."""
+        lock = self._locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[session_id] = lock
+        return lock
 
     def watcher_count(self, session_id: str) -> int:
+        """Local watcher count (all watchers in single-process mode)."""
         channel = self._channels.get(session_id)
         return len(channel.watchers) if channel else 0
+
+    async def total_watcher_count(self, session_id: str) -> int:
+        if self.bus is not None:
+            return int(await self.bus.watcher_count(session_id))
+        return self.watcher_count(session_id)
 
     def publisher_connected(self, session_id: str) -> bool:
         channel = self._channels.get(session_id)
@@ -194,34 +549,162 @@ class SignalingHub:
         if channel and channel.publisher is None and not channel.watchers:
             self._channels.pop(session_id, None)
 
-    async def register_publisher(self, session_id: str, ws: Any) -> Connection:
-        conn = Connection(ws=ws, role="publisher", session_id=session_id, client_id="publisher")
+    def _idle_seconds(self) -> float:
+        return self._watcher_idle_seconds
+
+    # -- bus helpers ------------------------------------------------------
+
+    async def _publish(self, event: dict[str, Any]) -> None:
+        if self.bus is None:
+            return
+        try:
+            await self.bus.publish({**event, "origin": self.instance_id})
+        except Exception:
+            pass
+
+    async def _notify_watcher_left(self, session_id: str, watcher_id: str) -> None:
+        channel = self._channels.get(session_id)
+        publisher = channel.publisher if channel else None
+        if publisher is not None and not publisher.closed:
+            await publisher.send("watcher_left", {"watcher_id": watcher_id})
+        elif self.bus is not None:
+            await self._publish({"event": "watcher_left", "session_id": session_id, "watcher_id": watcher_id})
+
+    async def touch_presence(self, conn: Connection) -> None:
+        if self.bus is None:
+            return
+        now_ms = time.time() * 1000
+        try:
+            if conn.role == "watcher":
+                await self.bus.watcher_touch(conn.session_id, conn.client_id, now_ms + self._idle_seconds() * 1000)
+            else:
+                await self.bus.publisher_touch(conn.session_id, self.instance_id, self._idle_seconds() * 1000)
+        except Exception:
+            pass
+
+    # -- registration -----------------------------------------------------
+
+    async def sweep_stale(self, session_id: str | None = None, now: float | None = None) -> int:
+        """Close local watcher connections that stopped sending heartbeats."""
+        now = self._clock() if now is None else now
+        session_ids = [session_id] if session_id is not None else list(self._channels.keys())
+        closed = 0
+        for sid in session_ids:
+            channel = self._channels.get(sid)
+            if not channel or not channel.watchers:
+                continue
+            for watcher_id, conn in list(channel.watchers.items()):
+                if now - conn.last_seen <= self._idle_seconds():
+                    continue
+                channel.watchers.pop(watcher_id, None)
+                if self.bus is not None:
+                    try:
+                        await self.bus.watcher_remove(sid, watcher_id)
+                    except Exception:
+                        pass
+                await conn.send("error", {"code": "heartbeat_timeout", "message": "Heartbeat timeout"})
+                await conn.close(CLOSE_HEARTBEAT_TIMEOUT, "heartbeat_timeout")
+                await self._notify_watcher_left(sid, watcher_id)
+                closed += 1
+            self._gc(sid)
+        return closed
+
+    async def register_publisher(self, session_id: str, ws: Any) -> tuple[Connection, list[str]]:
+        await self.sweep_stale(session_id)
+        conn = Connection(ws=ws, role="publisher", session_id=session_id, client_id="publisher", last_seen=self._clock())
         channel = self._channel(session_id)
         previous = channel.publisher
-        existing_watchers = list(channel.watchers.values())
         channel.publisher = conn
+        existing: list[str] = []
+        if self.bus is not None:
+            await self.bus.publisher_set(session_id, self.instance_id, self._idle_seconds() * 1000)
+            existing = [wid for wid in await self.bus.watcher_ids(session_id) if wid not in channel.watchers]
+            await self._publish({"event": "publisher_replaced", "session_id": session_id, "new_instance": self.instance_id})
         if previous is not None and previous is not conn:
             await previous.send("error", {"code": "publisher_replaced", "message": "A newer publisher connection took over"})
             await previous.close(CLOSE_PUBLISHER_REPLACED, "publisher_replaced")
-        return conn, existing_watchers
+        existing.extend(channel.watchers.keys())
+        return conn, existing
 
     async def register_watcher(self, session_id: str, watcher_id: str, ws: Any, max_watchers: int) -> Connection | None:
+        # Sweep idle/closed watchers first so they do not hold a slot forever.
+        await self.sweep_stale(session_id)
         channel = self._channel(session_id)
-        # Drop stale watcher sockets that already failed to send before counting.
-        if len(channel.watchers) >= max_watchers:
-            return None
-        conn = Connection(ws=ws, role="watcher", session_id=session_id, client_id=watcher_id)
+        if self.bus is not None:
+            expires_at_ms = time.time() * 1000 + self._idle_seconds() * 1000
+            joined = await self.bus.watcher_join(session_id, watcher_id, self.instance_id, max_watchers, expires_at_ms)
+            if not joined:
+                return None
+        else:
+            previous_same = channel.watchers.get(watcher_id)
+            if previous_same is None and len(channel.watchers) >= max_watchers:
+                return None
+            if previous_same is not None:
+                await previous_same.send("error", {"code": "watcher_replaced", "message": "A newer watcher connection took over"})
+                await previous_same.close(CLOSE_TOO_MANY_WATCHERS, "watcher_replaced")
+        conn = Connection(ws=ws, role="watcher", session_id=session_id, client_id=watcher_id, last_seen=self._clock())
+        previous = channel.watchers.get(watcher_id)
         channel.watchers[watcher_id] = conn
-        if channel.publisher is not None and not channel.publisher.closed:
-            await channel.publisher.send("watcher_joined", {"watcher_id": watcher_id})
+        if previous is not None and previous is not conn:
+            await previous.close(CLOSE_TOO_MANY_WATCHERS, "watcher_replaced")
+        await self._announce_watcher_joined(session_id, watcher_id)
         return conn
+
+    async def _announce_watcher_joined(self, session_id: str, watcher_id: str) -> None:
+        channel = self._channels.get(session_id)
+        publisher = channel.publisher if channel else None
+        if publisher is not None and not publisher.closed:
+            await publisher.send("watcher_joined", {"watcher_id": watcher_id})
+        if self.bus is not None:
+            await self._publish({"event": "watcher_joined", "session_id": session_id, "watcher_id": watcher_id})
 
     async def notify_publisher_joined(self, session_id: str) -> None:
         channel = self._channels.get(session_id)
-        if not channel:
-            return
-        for watcher in list(channel.watchers.values()):
-            await watcher.send("publisher_joined", {})
+        if channel:
+            for watcher in list(channel.watchers.values()):
+                await watcher.send("publisher_joined", {})
+        if self.bus is not None:
+            await self._publish({"event": "publisher_joined", "session_id": session_id})
+
+    # -- relay ------------------------------------------------------------
+
+    @staticmethod
+    def _publisher_out(message_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if message_type == "offer":
+            sdp = _valid_sdp(payload)
+            if sdp is None:
+                raise SignalingError("invalid_offer", "offer requires an SDP starting with v=0")
+            return {"sdp": sdp}
+        if message_type == "ice":
+            if "candidate" not in payload or not _valid_candidate(payload.get("candidate")):
+                raise SignalingError("invalid_candidate", "ice requires candidate object or null")
+            return {"candidate": payload.get("candidate")}
+        if message_type == "bye":
+            return {}
+        # set_quality_result
+        preset = payload.get("preset")
+        applied = payload.get("applied")
+        if preset not in QUALITY_PRESETS or not isinstance(applied, bool):
+            raise SignalingError("invalid_quality", "set_quality_result requires preset and boolean applied")
+        return {"preset": preset, "applied": applied}
+
+    @staticmethod
+    def _watcher_out(message_type: str, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if message_type == "answer":
+            sdp = _valid_sdp(payload)
+            if sdp is None:
+                raise SignalingError("invalid_answer", "answer requires an SDP starting with v=0")
+            return {"from": client_id, "sdp": sdp}
+        if message_type == "ice":
+            if "candidate" not in payload or not _valid_candidate(payload.get("candidate")):
+                raise SignalingError("invalid_candidate", "ice requires candidate object or null")
+            return {"from": client_id, "candidate": payload.get("candidate")}
+        if message_type == "set_quality":
+            preset = payload.get("preset")
+            if preset not in QUALITY_PRESETS:
+                raise SignalingError("invalid_quality", "set_quality preset is not supported")
+            return {"from": client_id, "preset": preset}
+        return {"from": client_id}  # bye
 
     async def relay_from_publisher(self, conn: Connection, message_type: str, payload: dict[str, Any]) -> None:
         channel = self._channels.get(conn.session_id)
@@ -232,26 +715,22 @@ class SignalingHub:
             raise SignalingError("unknown_message_type", f"Publisher cannot send '{message_type}'")
         target_id = _watcher_target(payload)
         target = channel.watchers.get(target_id)
+        target_instance: str | None = None
         if target is None or target.closed:
-            await conn.send("error", {"code": "unknown_watcher", "message": "Watcher is not connected to this session"})
+            target = None
+            target_instance = await self.bus.watcher_instance(conn.session_id, target_id) if self.bus is not None else None
+            if target_instance is None:
+                await conn.send("error", {"code": "unknown_watcher", "message": "Watcher is not connected to this session"})
+                return
+        out = self._publisher_out(message_type, payload)
+        if target is not None:
+            await target.send(message_type, out)
             return
-        if message_type == "offer":
-            sdp = _valid_sdp(payload)
-            if sdp is None:
-                raise SignalingError("invalid_offer", "offer requires an SDP starting with v=0")
-            await target.send("offer", {"sdp": sdp})
-        elif message_type == "ice":
-            if "candidate" not in payload or not _valid_candidate(payload.get("candidate")):
-                raise SignalingError("invalid_candidate", "ice requires candidate object or null")
-            await target.send("ice", {"candidate": payload.get("candidate")})
-        elif message_type == "bye":
-            await target.send("bye", {})
-        else:  # set_quality_result
-            preset = payload.get("preset")
-            applied = payload.get("applied")
-            if preset not in QUALITY_PRESETS or not isinstance(applied, bool):
-                raise SignalingError("invalid_quality", "set_quality_result requires preset and boolean applied")
-            await target.send("set_quality_result", {"preset": preset, "applied": applied})
+        await self._publish({
+            "event": "to_watcher", "session_id": conn.session_id,
+            "instance": target_instance, "watcher_id": target_id,
+            "type": message_type, "payload": out,
+        })
 
     async def relay_from_watcher(self, conn: Connection, message_type: str, payload: dict[str, Any]) -> None:
         channel = self._channels.get(conn.session_id)
@@ -262,65 +741,160 @@ class SignalingHub:
             raise SignalingError("unknown_message_type", f"Watcher cannot send '{message_type}'")
         publisher = channel.publisher
         if publisher is None or publisher.closed:
-            await conn.send("error", {"code": "publisher_unavailable", "message": "Publisher is not connected"})
+            publisher = None
+            target_instance = await self.bus.publisher_get(conn.session_id) if self.bus is not None else None
+            if target_instance is None:
+                await conn.send("error", {"code": "publisher_unavailable", "message": "Publisher is not connected"})
+                return
+        else:
+            target_instance = None
+        out = self._watcher_out(message_type, conn.client_id, payload)
+        if publisher is not None:
+            await publisher.send(message_type, out)
             return
-        if message_type == "answer":
-            sdp = _valid_sdp(payload)
-            if sdp is None:
-                raise SignalingError("invalid_answer", "answer requires an SDP starting with v=0")
-            await publisher.send("answer", {"from": conn.client_id, "sdp": sdp})
-        elif message_type == "ice":
-            if "candidate" not in payload or not _valid_candidate(payload.get("candidate")):
-                raise SignalingError("invalid_candidate", "ice requires candidate object or null")
-            await publisher.send("ice", {"from": conn.client_id, "candidate": payload.get("candidate")})
-        elif message_type == "set_quality":
-            preset = payload.get("preset")
-            if preset not in QUALITY_PRESETS:
-                raise SignalingError("invalid_quality", "set_quality preset is not supported")
-            await publisher.send("set_quality", {"from": conn.client_id, "preset": preset})
-        else:  # bye
-            await publisher.send("bye", {"from": conn.client_id})
+        await self._publish({
+            "event": "to_publisher", "session_id": conn.session_id,
+            "instance": target_instance, "type": message_type, "payload": out,
+        })
+
+    # -- unregister / teardown -------------------------------------------
 
     async def unregister(self, conn: Connection) -> None:
         channel = self._channels.get(conn.session_id)
-        if not channel:
-            return
         conn.closed = True
+        if channel is None:
+            return
         if conn.role == "publisher" and channel.publisher is conn:
             channel.publisher = None
+            if self.bus is not None:
+                await self.bus.publisher_clear(conn.session_id, self.instance_id)
+                await self._publish({"event": "publisher_left", "session_id": conn.session_id})
             for watcher in list(channel.watchers.values()):
                 await watcher.send("publisher_left", {})
         elif conn.role == "watcher" and channel.watchers.get(conn.client_id) is conn:
             channel.watchers.pop(conn.client_id, None)
-            if channel.publisher is not None and not channel.publisher.closed:
-                await channel.publisher.send("watcher_left", {"watcher_id": conn.client_id})
+            if self.bus is not None:
+                try:
+                    await self.bus.watcher_remove(conn.session_id, conn.client_id)
+                except Exception:
+                    pass
+            await self._notify_watcher_left(conn.session_id, conn.client_id)
         self._gc(conn.session_id)
 
-    async def disconnect_watchers(self, session_id: str, reason: str = "revoked") -> None:
+    async def disconnect_watchers(self, session_id: str, reason: str = "revoked", broadcast: bool = True) -> None:
+        """Revoke every watcher of the session on every worker (keeps publisher)."""
         channel = self._channels.get(session_id)
-        if not channel:
-            return
-        watchers = list(channel.watchers.values())
-        channel.watchers.clear()
+        watchers = list(channel.watchers.values()) if channel else []
+        if channel:
+            channel.watchers.clear()
         for watcher in watchers:
+            if self.bus is not None:
+                try:
+                    await self.bus.watcher_remove(session_id, watcher.client_id)
+                except Exception:
+                    pass
             await watcher.send("viewers_revoked", {"reason": reason})
             await watcher.close(CLOSE_UNAUTHORIZED, "viewers_revoked")
-            if channel.publisher is not None and not channel.publisher.closed:
-                # The publisher must tear down its peer for the revoked watcher.
-                await channel.publisher.send("watcher_left", {"watcher_id": watcher.client_id})
+            await self._notify_watcher_left(session_id, watcher.client_id)
+        if self.bus is not None and broadcast:
+            await self._publish({"event": "revoke", "session_id": session_id, "reason": reason})
 
-    async def end_session(self, session_id: str, reason: str = "closed") -> None:
+    async def end_session(self, session_id: str, reason: str = "closed", broadcast: bool = True) -> None:
+        """End the session locally and notify every worker."""
         channel = self._channels.pop(session_id, None)
-        if not channel:
+        if channel is not None:
+            if channel.publisher is not None:
+                await channel.publisher.send("session_ended", {"reason": reason})
+                await channel.publisher.close(CLOSE_SESSION_ENDED, "session_ended")
+            for watcher in list(channel.watchers.values()):
+                await watcher.send("session_ended", {"reason": reason})
+                await watcher.close(CLOSE_SESSION_ENDED, "session_ended")
+            channel.watchers.clear()
+        if self.bus is not None:
+            try:
+                await self.bus.clear_session(session_id)
+            except Exception:
+                pass
+            if broadcast:
+                await self._publish({"event": "session_ended", "session_id": session_id, "reason": reason})
+
+    # -- incoming bus events ---------------------------------------------
+
+    async def handle_bus_event(self, event: dict[str, Any]) -> None:
+        if not isinstance(event, dict) or event.get("origin") == self.instance_id:
             return
-        if channel.publisher is not None:
-            await channel.publisher.send("session_ended", {"reason": reason})
-            await channel.publisher.close(CLOSE_SESSION_ENDED, "session_ended")
-        for watcher in list(channel.watchers.values()):
-            await watcher.send("session_ended", {"reason": reason})
-            await watcher.close(CLOSE_SESSION_ENDED, "session_ended")
-        channel.watchers.clear()
+        kind = event.get("event")
+        session_id = event.get("session_id")
+        if not isinstance(session_id, str):
+            return
+        channel = self._channels.get(session_id)
+        if kind == "watcher_joined":
+            if channel and channel.publisher and not channel.publisher.closed:
+                await channel.publisher.send("watcher_joined", {"watcher_id": event.get("watcher_id")})
+        elif kind == "watcher_left":
+            if channel and channel.publisher and not channel.publisher.closed:
+                await channel.publisher.send("watcher_left", {"watcher_id": event.get("watcher_id")})
+        elif kind == "publisher_joined":
+            if channel:
+                for watcher in list(channel.watchers.values()):
+                    await watcher.send("publisher_joined", {})
+        elif kind == "publisher_left":
+            if channel:
+                for watcher in list(channel.watchers.values()):
+                    await watcher.send("publisher_left", {})
+        elif kind == "publisher_replaced":
+            if channel and channel.publisher and event.get("new_instance") != self.instance_id:
+                old, channel.publisher = channel.publisher, None
+                await old.send("error", {"code": "publisher_replaced", "message": "A newer publisher connection took over"})
+                await old.close(CLOSE_PUBLISHER_REPLACED, "publisher_replaced")
+                self._gc(session_id)
+        elif kind == "to_watcher":
+            if event.get("instance") != self.instance_id or not channel:
+                return
+            target = channel.watchers.get(str(event.get("watcher_id", "")))
+            if target is not None and not target.closed:
+                await target.send(str(event.get("type", "")), event.get("payload") or {})
+        elif kind == "to_publisher":
+            if event.get("instance") != self.instance_id or not channel:
+                return
+            if channel.publisher and not channel.publisher.closed:
+                await channel.publisher.send(str(event.get("type", "")), event.get("payload") or {})
+        elif kind == "revoke":
+            await self.disconnect_watchers(session_id, str(event.get("reason", "revoked")), broadcast=False)
+        elif kind == "session_ended":
+            await self.end_session(session_id, str(event.get("reason", "closed")), broadcast=False)
+
+
+def build_default_hub() -> SignalingHub:
+    """Create the process hub, using Redis when configured for multi-worker mode."""
+    if not REDIS_URL:
+        return SignalingHub()
+    import redis.asyncio as aioredis
+
+    client = aioredis.from_url(REDIS_URL, decode_responses=True)
+    bus = RedisSignalingBus(client)
+    hub = SignalingHub(bus=bus)
+    hub._redis_client = client  # keep a handle for shutdown  # type: ignore[attr-defined]
+    return hub
 
 
 # Process-wide singleton used by the stream router.
-signaling_hub = SignalingHub()
+signaling_hub = build_default_hub()
+
+
+async def start_signaling_hub(hub: SignalingHub | None = None) -> None:
+    target = hub or signaling_hub
+    if target.bus is not None and hasattr(target.bus, "start"):
+        await target.bus.start()
+
+
+async def stop_signaling_hub(hub: SignalingHub | None = None) -> None:
+    target = hub or signaling_hub
+    if target.bus is not None and hasattr(target.bus, "stop"):
+        await target.bus.stop()
+    client = getattr(target, "_redis_client", None)
+    if client is not None:
+        try:
+            await client.aclose()
+        except Exception:
+            pass

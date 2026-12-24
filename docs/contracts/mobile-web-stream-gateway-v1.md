@@ -130,7 +130,11 @@ once). `StreamSessionOut` never contains token hashes.
 
 `ice_servers` is the RTCIceServer-compatible list from
 `INREALM_STREAM_ICE_SERVERS` (JSON array; empty by default in development,
-mandatory in production). `signaling_url` is derived from `INREALM_PUBLIC_BASE_URL`
+mandatory in production). The watch page only connects to a `signaling_url` whose host matches the
+configured Cloud API origin or an explicit `signalingOrigins` entry in
+`web/config.js` (and whose path is `/api/v1/stream/sessions/{id}/signal`), so a
+tampered response cannot send the view credential to an arbitrary host.
+`signaling_url` is derived from `INREALM_PUBLIC_BASE_URL`
 by switching `https` -> `wss` / `http` -> `ws`.
 
 ## 4. Signaling WebSocket protocol
@@ -237,14 +241,22 @@ and never attach local tracks.
 | `INREALM_STREAM_MAX_WATCHERS` | `1` | Default watcher limit (1..4) |
 | `INREALM_STREAM_ICE_SERVERS` | `[]` | JSON array of RTCIceServer objects handed to publisher and watchers |
 | `INREALM_STREAM_HELLO_TIMEOUT` | `5` | Seconds allowed before `hello` |
+| `INREALM_STREAM_HEARTBEAT_SECONDS` | `20` | Interval between relayed `ping`/`pong` frames |
+| `INREALM_STREAM_WATCHER_IDLE_SECONDS` | `60` | A watcher that sends no frame for this long is closed with `heartbeat_timeout` and its slot is freed |
 
 In production (`INREALM_ENV=production`) at least one ICE server entry is
 required and its `urls` must use `stun:`/`turns:` (plain `turn:` and `stun`
 over TCP-only are rejected for browser capture over the public Internet).
-Because the gateway keeps live sockets in process memory, production
-deployments must run a single signaling process or replace the in-process hub
-with the Redis pub/sub fan-out described in the development guide. That
-replacement is a deployment concern and does not change this contract.
+When `INREALM_REDIS_URL` (or `REDIS_URL`) is configured the hub fans events
+out through Redis pub/sub, so multiple workers / replicas can relay to each
+other. Without it the hub is in-process and production must run a single
+signaling worker. Watcher slots are tracked in Redis (sorted set of expiry timestamps plus a
+watcher-to-instance hash) with an atomic Lua join script. If Redis is
+unavailable during registration the gateway fails closed with close code
+`1013` (`signaling_capacity_unavailable`) so the client retries later instead
+of admitting an uncounted watcher. The pub/sub reader reconnects with backoff
+after a dropped Redis connection. Publishers and watchers both send
+application `ping` (any frame refreshes presence).
 
 ## 6. Acceptance criteria for v1
 
@@ -263,3 +275,13 @@ replacement is a deployment concern and does not change this contract.
 7. Phone watch page plays the relayed video without any long-lived secret,
    supports mute/fullscreen and reconnects with backoff while the credential
    is still valid.
+8. Authorization, session state and watcher registration are serialized under
+   a per-session lock: a `revoke-viewers` or `close` that commits while a
+   WebSocket `hello` is in flight still kicks the watcher with 4401/4410 and
+   no watcher remains registered for an ended or revoked session.
+9. An idle watcher (no frames for `INREALM_STREAM_WATCHER_IDLE_SECONDS`) is
+   closed with `error{code: "heartbeat_timeout"}` + close code 1001, emits
+   `watcher_left`, and frees its slot for a new watcher.
+10. With Redis configured, a publisher connected to worker A and a watcher
+    connected to worker B complete `watcher_joined`, offer/answer/ICE relay,
+    `revoke-viewers` and `close` across workers without echoing bus events.
