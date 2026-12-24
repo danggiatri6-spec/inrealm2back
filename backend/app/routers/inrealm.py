@@ -39,15 +39,24 @@ def _normalize_avatar_uuid(value: str) -> str:
         raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
 
 
+def _identity_can_build_on_parcel(access: InRealmParcelAccess | None, avatar_uuid: str) -> bool:
+    if access is None or not access.enabled:
+        return False
+    try:
+        builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
+    except ValueError:
+        return False
+    if not isinstance(builders, set):
+        return False
+    return avatar_uuid == access.parcel_owner_avatar_uuid or avatar_uuid in builders
+
+
 def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess:
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel_uuid,
         InRealmParcelAccess.enabled.is_(True),
     ).one_or_none()
-    if access is None:
-        raise HTTPException(status_code=403, detail="Parcel build access is not configured")
-    builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
-    if identity.avatar_uuid != access.parcel_owner_avatar_uuid and identity.avatar_uuid not in builders:
+    if not _identity_can_build_on_parcel(access, identity.avatar_uuid):
         raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
     return access
 
@@ -376,14 +385,40 @@ def list_parcel_instances(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    # Players must be able to load/render the parcel scene without build rights.
+    # Server-authoritative build permission is reported alongside the scene
+    # data; every write endpoint below still enforces _require_parcel_build_access.
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+    ).one_or_none()
+    can_build = _identity_can_build_on_parcel(access, identity.avatar_uuid)
     rows = (
         db.query(InRealmParcelInstance)
         .filter(InRealmParcelInstance.parcel_uuid == parcel)
         .order_by(InRealmParcelInstance.created_at.asc())
         .all()
     )
-    return {"parcelUuid": parcel, "instances": [_instance_out(row, identity.avatar_uuid) for row in rows]}
+    return {
+        "parcelUuid": parcel,
+        "canBuild": can_build,
+        "instances": [_instance_out(row, identity.avatar_uuid) for row in rows],
+    }
+
+
+@router.get("/parcels/{parcel_uuid}/build-permission")
+def get_parcel_build_permission(
+    parcel_uuid: str,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    parcel = _parcel_uuid(parcel_uuid)
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+    ).one_or_none()
+    return {
+        "parcelUuid": parcel,
+        "canBuild": _identity_can_build_on_parcel(access, identity.avatar_uuid),
+    }
 
 
 @router.post("/parcels/{parcel_uuid}/instances", status_code=status.HTTP_201_CREATED)

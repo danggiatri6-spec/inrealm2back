@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from fastapi import HTTPException
 
 from backend.app.models import InRealmParcelAccess
+from backend.app.routers import inrealm as inrealm_router
 from backend.app.routers.inrealm import _require_parcel_build_access
 from backend.app.security import SLIdentity
 
@@ -57,6 +58,44 @@ class TestParcelBuildAccess(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             _require_parcel_build_access(self._db(self._access(enabled=False)), PARCEL, SLIdentity(OWNER, "owner"))
         self.assertEqual(caught.exception.status_code, 403)
+
+
+
+    def test_non_builder_can_read_scene_but_gets_can_build_false(self):
+        calls = {}
+
+        class FakeQuery:
+            def __init__(self, model):
+                self.model = model
+            def filter(self, *args, **kwargs):
+                return self
+            def one_or_none(self):
+                return self._access_row
+            def order_by(self, *args, **kwargs):
+                return self
+            def all(self):
+                return []
+
+        access_row = self._access(enabled=True)
+        inst_query = FakeQuery("inst")
+        inst_query._access_row = None
+        acl_query = FakeQuery("acl")
+        acl_query._access_row = access_row
+
+        db = Mock()
+        db.query.side_effect = lambda model: acl_query if model is InRealmParcelAccess else inst_query
+
+        result = inrealm_router.list_parcel_instances(PARCEL, identity=SLIdentity(STRANGER, "stranger"), db=db)
+        self.assertFalse(result["canBuild"])
+        self.assertEqual(result["instances"], [])
+        perm = inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(STRANGER, "stranger"), db=db)
+        self.assertFalse(perm["canBuild"])
+
+        for avatar in (OWNER, BUILDER):
+            self.assertTrue(inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(avatar, "u"), db=db)["canBuild"])
+
+        acl_query._access_row = self._access(enabled=False)
+        self.assertFalse(inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(OWNER, "owner"), db=db)["canBuild"])
 
 
 if __name__ == "__main__":
