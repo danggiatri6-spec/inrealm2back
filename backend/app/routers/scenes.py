@@ -127,6 +127,45 @@ def update_scene(
     return _scene_out(scene)
 
 
+@router.post("/{scene_id}/publish", response_model=SceneOut)
+def publish_scene(
+    scene_id: str,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> SceneOut:
+    """Publish the current revision without requiring PATCH or method override."""
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    if not scene:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    if scene.current_revision < 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot publish a scene without a saved revision",
+        )
+    scene.status = "published"
+    scene.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(scene)
+    return _scene_out(scene)
+
+
+@router.post("/{scene_id}/unpublish", response_model=SceneOut)
+def unpublish_scene(
+    scene_id: str,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> SceneOut:
+    """Return a published scene to draft without removing its revisions."""
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    if not scene:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    scene.status = "draft"
+    scene.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(scene)
+    return _scene_out(scene)
+
+
 @router.post("/{scene_id}/duplicate", response_model=SceneOut, status_code=201)
 def duplicate_scene(
     scene_id: str,
@@ -496,6 +535,10 @@ async def repair_referenced_asset(
     )
 
 
+# Viewer LLCoreHttpUtil::HttpCoroutineAdapter exposes raw-body helpers for POST but
+# serializes LLSD to XML in putAndSuspend, so raw multipart PUT cannot be built with
+# putAndSuspend(LLSD). POST uses postRawAndSuspend(BufferArray) and the same handler.
+@router.post("/{scene_id}/assets/{asset_path:path}", status_code=status.HTTP_201_CREATED)
 @router.put("/{scene_id}/assets/{asset_path:path}")
 async def upload_asset(
     scene_id: str,
