@@ -27,7 +27,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -35,6 +37,8 @@ from typing import Any, Callable
 
 from ..config import (
     REDIS_URL,
+    STREAM_CONTROL_BURST,
+    STREAM_CONTROL_MAX_PER_SEC,
     STREAM_HEARTBEAT_SECONDS,
     STREAM_WATCHER_IDLE_SECONDS,
 )
@@ -57,8 +61,14 @@ CLOSE_PUBLISHER_REPLACED = 4000
 CLOSE_HEARTBEAT_TIMEOUT = 1001
 
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
-PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result"})
-WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "bye"})
+PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "control_event"})
+WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "bye", "control"})
+MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
+# Remote pay is deliberately excluded: payment requires explicit local confirmation.
+MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
+MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack"})
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_CHAT_CHANNEL_RE = re.compile(r"^-?\d{1,9}$")
 CANDIDATE_KEYS = frozenset({"candidate", "sdpMid", "sdpMLineIndex", "usernameFragment"})
 MAX_CANDIDATE_BYTES = 4096
 MAX_SDP_BYTES_FIELD = MAX_SDP_BYTES
@@ -182,6 +192,8 @@ class Connection:
     window_started: float = field(default_factory=time.monotonic)
     window_count: int = 0
     last_seen: float = field(default_factory=time.monotonic)
+    control_tokens: float = float(STREAM_CONTROL_BURST)
+    control_last_refill: float = field(default_factory=time.monotonic)
 
     def allow_message(self) -> bool:
         now = time.monotonic()
@@ -512,6 +524,8 @@ class SignalingHub:
         self.instance_id = instance_id or uuid.uuid4().hex
         self._watcher_idle_seconds = WATCHER_IDLE_SECONDS if watcher_idle_seconds is None else watcher_idle_seconds
         self._clock = clock or time.monotonic
+        self._control_rate = STREAM_CONTROL_MAX_PER_SEC
+        self._control_burst = float(STREAM_CONTROL_BURST)
         if bus is not None:
             bus.attach(self)
 
@@ -553,6 +567,17 @@ class SignalingHub:
 
     def _idle_seconds(self) -> float:
         return self._watcher_idle_seconds
+
+    def allow_control_message(self, conn: Connection) -> bool:
+        """Per-watcher token bucket for touch commands (never closes WS)."""
+        now = self._clock()
+        elapsed = max(0.0, now - conn.control_last_refill)
+        conn.control_last_refill = now
+        conn.control_tokens = min(self._control_burst, conn.control_tokens + elapsed * self._control_rate)
+        if conn.control_tokens < 1.0:
+            return False
+        conn.control_tokens -= 1.0
+        return True
 
     # -- bus helpers ------------------------------------------------------
 
@@ -655,6 +680,8 @@ class SignalingHub:
             ws=ws, role="watcher", session_id=session_id, client_id=watcher_id, last_seen=self._clock(),
             allow_control=allow_control,
         )
+        conn.control_tokens = self._control_burst
+        conn.control_last_refill = self._clock()
         previous = channel.watchers.get(watcher_id)
         channel.watchers[watcher_id] = conn
         channel.allow_control = allow_control
@@ -708,12 +735,88 @@ class SignalingHub:
             return {"candidate": payload.get("candidate")}
         if message_type == "bye":
             return {}
+        if message_type == "control_event":
+            event_type = payload.get("event_type")
+            data = payload.get("data")
+            if event_type not in MOBILE_CONTROL_EVENTS or not isinstance(data, dict):
+                raise SignalingError("invalid_control_event", "control_event requires an allowed event_type and object data")
+            try:
+                encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            except (TypeError, ValueError):
+                raise SignalingError("invalid_control_event", "control_event data must be JSON serializable")
+            if len(encoded.encode("utf-8")) > 8192:
+                raise SignalingError("message_too_large", "control_event data exceeds 8 KiB")
+            return {"event_type": event_type, "data": data}
         # set_quality_result
         preset = payload.get("preset")
         applied = payload.get("applied")
         if preset not in QUALITY_PRESETS or not isinstance(applied, bool):
             raise SignalingError("invalid_quality", "set_quality_result requires preset and boolean applied")
         return {"preset": preset, "applied": applied}
+
+    @staticmethod
+    def _validate_control(payload: dict[str, Any]) -> tuple[str, dict[str, Any], int | None]:
+        """Validate mobile control command type, numeric ranges and text bounds.
+
+        Returns (command, sanitized_args, seq). Unknown fields are dropped and
+        every Creator/authoring action type is rejected by the strict allowlist.
+        """
+        command = payload.get("command")
+        args = payload.get("args", {})
+        if not isinstance(command, str) or command not in MOBILE_CONTROL_COMMANDS or not isinstance(args, dict):
+            raise SignalingError("control_type_denied", "Unsupported mobile control command")
+
+        def num(name: str, low: float, high: float) -> float:
+            value = args.get(name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise SignalingError("invalid_control", f"{command}.{name} must be a finite number")
+            if not (low <= value <= high):
+                raise SignalingError("invalid_control", f"{command}.{name} must be within [{low}, {high}]")
+            return float(value)
+
+        def flag(name: str) -> bool:
+            value = args.get(name)
+            if not isinstance(value, bool):
+                raise SignalingError("invalid_control", f"{command}.{name} must be boolean")
+            return value
+
+        clean: dict[str, Any]
+        if command == "move":
+            clean = {"x": num("x", -1.0, 1.0), "y": num("y", -1.0, 1.0),
+                     "run": flag("run"), "fly": flag("fly"), "stand_up": flag("stand_up")}
+        elif command == "camera":
+            clean = {"delta_yaw": num("delta_yaw", -1.0, 1.0), "delta_pitch": num("delta_pitch", -1.0, 1.0),
+                     "delta_zoom": num("delta_zoom", -5.0, 5.0), "toggle_mouselook": flag("toggle_mouselook")}
+        elif command == "tap_pick":
+            clean = {"u": num("u", 0.0, 1.0), "v": num("v", 0.0, 1.0)}
+        elif command == "object_action":
+            object_id = args.get("object_id")
+            action = args.get("action")
+            if not isinstance(object_id, str) or not _SAFE_ID_RE.match(object_id):
+                raise SignalingError("invalid_control", "object_id is invalid")
+            if action not in MOBILE_OBJECT_ACTIONS:
+                raise SignalingError("control_action_denied", "Object action is not allowed from mobile control")
+            clean = {"object_id": object_id, "action": action}
+        elif command == "send_chat":
+            text = args.get("text")
+            channel = args.get("channel", "")
+            target_id = args.get("target_id", "")
+            if not isinstance(text, str) or not (1 <= len(text) <= 1024) or len(text.encode("utf-8")) > 4096:
+                raise SignalingError("invalid_control", "chat text length invalid")
+            if not text.strip() or any(ch in text for ch in ("\x00", "\r", "\n")):
+                raise SignalingError("invalid_control", "chat text contains forbidden control characters")
+            if not isinstance(channel, str) or (channel not in ("", "local") and not _CHAT_CHANNEL_RE.match(channel)):
+                raise SignalingError("invalid_control", "chat channel invalid")
+            if not isinstance(target_id, str) or (target_id != "" and not _SAFE_ID_RE.match(target_id)):
+                raise SignalingError("invalid_control", "chat target_id invalid")
+            clean = {"channel": channel, "target_id": target_id, "text": text}
+        else:  # toggle_inrealm
+            clean = {"enabled": flag("enabled")}
+
+        seq = payload.get("seq")
+        if seq is not None and (isinstance(seq, bool) or not isinstance(seq, int) or not (0 <= seq <= 2**31 - 1)):
+            raise SignalingError("invalid_control", "seq must be a non-negative integer")
+        return command, clean, seq
 
     @staticmethod
     def _watcher_out(message_type: str, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -731,6 +834,12 @@ class SignalingHub:
             if preset not in QUALITY_PRESETS:
                 raise SignalingError("invalid_quality", "set_quality preset is not supported")
             return {"from": client_id, "preset": preset}
+        if message_type == "control":
+            command, clean, seq = SignalingHub._validate_control(payload)
+            out: dict[str, Any] = {"from": client_id, "command": command, "args": clean}
+            if seq is not None:
+                out["seq"] = seq
+            return out
         return {"from": client_id}  # bye
 
     async def relay_from_publisher(self, conn: Connection, message_type: str, payload: dict[str, Any]) -> None:
@@ -740,6 +849,16 @@ class SignalingHub:
             return
         if message_type not in PUBLISHER_RELAY_TYPES:
             raise SignalingError("unknown_message_type", f"Publisher cannot send '{message_type}'")
+        if message_type == "control_event" and not payload.get("to"):
+            out = self._publisher_out(message_type, payload)
+            for watcher in list(channel.watchers.values()):
+                if not watcher.closed:
+                    await watcher.send(message_type, out)
+            await self._publish({
+                "event": "broadcast_to_watchers", "session_id": conn.session_id,
+                "type": message_type, "payload": out,
+            })
+            return
         target_id = _watcher_target(payload)
         target = channel.watchers.get(target_id)
         target_instance: str | None = None
@@ -766,6 +885,11 @@ class SignalingHub:
             return
         if message_type not in WATCHER_RELAY_TYPES:
             raise SignalingError("unknown_message_type", f"Watcher cannot send '{message_type}'")
+        if message_type == "control":
+            if not conn.allow_control or not channel.allow_control:
+                raise SignalingError("control_disabled", "Mobile control is disabled for this session")
+            if not self.allow_control_message(conn):
+                raise SignalingError("control_rate_limited", "Mobile control rate limit exceeded")
         publisher = channel.publisher
         if publisher is None or publisher.closed:
             publisher = None
@@ -881,6 +1005,12 @@ class SignalingHub:
             target = channel.watchers.get(str(event.get("watcher_id", "")))
             if target is not None and not target.closed:
                 await target.send(str(event.get("type", "")), event.get("payload") or {})
+        elif kind == "broadcast_to_watchers":
+            if not channel:
+                return
+            for target in list(channel.watchers.values()):
+                if not target.closed:
+                    await target.send(str(event.get("type", "")), event.get("payload") or {})
         elif kind == "to_publisher":
             if event.get("instance") != self.instance_id or not channel:
                 return

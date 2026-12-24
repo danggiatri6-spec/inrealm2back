@@ -516,13 +516,22 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
                 await conn.send("error", {"code": "text_frames_only", "message": "Binary frames are not supported"})
                 await conn.close(sig.CLOSE_POLICY_VIOLATION, "text_frames_only")
                 break
-            if not conn.allow_message():
+            try:
+                message_type, payload = sig.parse_envelope(raw)
+            except sig.SignalingError as exc:
+                await conn.send("error", {"code": exc.code, "message": exc.message})
+                if exc.code in {"invalid_envelope", "message_too_large"}:
+                    await conn.close(sig.CLOSE_POLICY_VIOLATION, exc.code)
+                    break
+                continue
+            # Touch commands are limited by their own per-watcher token bucket in
+            # relay_from_watcher; do not hard-close the video signaling socket.
+            if message_type != "control" and not conn.allow_message():
                 await conn.send("error", {"code": "rate_limited", "message": "Too many signaling messages"})
                 await conn.close(sig.CLOSE_POLICY_VIOLATION, "rate_limited")
                 break
             await hub.touch_presence(conn)
             try:
-                message_type, payload = sig.parse_envelope(raw)
                 if message_type == "ping":
                     await conn.send("pong", {})
                 elif conn.role == "publisher":

@@ -285,3 +285,30 @@ application `ping` (any frame refreshes presence).
 10. With Redis configured, a publisher connected to worker A and a watcher
     connected to worker B complete `watcher_joined`, offer/answer/ICE relay,
     `revoke-viewers` and `close` across workers without echoing bus events.
+
+
+## Mobile touch control extension (2026-12-24, task A phase 4)
+
+Session capability `allow_control` (boolean, default `false`):
+
+- `POST /api/v1/stream/sessions` accepts `allow_control` (default `false`). Returned in session responses and in ticket redeem responses so the mobile `/watch` page only renders touch controls when enabled.
+- `PATCH /api/v1/stream/sessions/{id}/control` (`{"allow_control": bool}`, authorized by publisher token or owning Owner API key) toggles control live. Connected watchers receive `control_state` `{"allow_control": bool}` and connected watcher permissions update immediately on all workers via Redis bus event `control_mode`.
+
+### Watcher -> Publisher: `control`
+
+```json
+{"v": 1, "type": "control", "payload": {"command": "move", "args": {"x": 0.5, "y": -0.25, "run": false, "fly": false, "stand_up": false}, "seq": 12}}
+```
+
+- Strict command allowlist: `move`, `camera`, `tap_pick`, `object_action`, `send_chat`, `toggle_inrealm`. No build/upload/delete/publish/rezz/create/link/pay command type exists. Remote `object_action.action` is restricted to `touch` or `sit`.
+- Numeric ranges and bool types match `inrealm_companion_bridge.cpp`; `send_chat.text` is 1..1024 chars without CR/LF/NUL, `channel` is `""`, `"local"` or integer string. Unknown args fields and caller-supplied `from`/`to` are stripped; server stamps `"from": <watcher_id>` in the publisher-bound payload.
+- Permission check: session and watcher must have `allow_control == true`, else non-fatal `error` `control_disabled` (video signaling continues).
+- Rate limit: per-watcher token bucket (`INREALM_STREAM_CONTROL_MAX_PER_SEC` default 30/s, `INREALM_STREAM_CONTROL_BURST` default 60). Excess frames get non-fatal `control_rate_limited` errors and do not trip the generic signaling socket close. Rejections never close the watch WebSocket.
+
+### Publisher -> Watcher: `control_event`
+
+```json
+{"v": 1, "type": "control_event", "payload": {"to": "view_...", "event_type": "pick_result", "data": {}}}
+```
+
+`event_type` in `pick_result`, `world_state`, `chat_event`, `control_ack`; `data` is a JSON object (max 8 KiB, finite numbers only). Omit `to` to broadcast to all session watchers (works over the Redis multi-worker bus via `broadcast_to_watchers`).
