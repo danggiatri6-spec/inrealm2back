@@ -95,7 +95,20 @@ class TestParcelBuildAccess(unittest.TestCase):
             self.assertTrue(inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(avatar, "u"), db=db)["canBuild"])
 
         acl_query._access_row = self._access(enabled=False)
-        self.assertFalse(inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(OWNER, "owner"), db=db)["canBuild"])
+        disabled = inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(OWNER, "owner"), db=db)
+        self.assertFalse(disabled["canBuild"])
+        self.assertTrue(disabled["managed"])
+
+        # Configured parcels (even denying strangers) are managed; unprovisioned
+        # parcels report managed=False so the Viewer leaves native SL building alone.
+        acl_query._access_row = self._access()
+        stranger_perm = inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(STRANGER, "stranger"), db=db)
+        self.assertFalse(stranger_perm["canBuild"])
+        self.assertTrue(stranger_perm["managed"])
+        acl_query._access_row = None
+        unprovisioned = inrealm_router.get_parcel_build_permission(PARCEL, identity=SLIdentity(OWNER, "owner"), db=db)
+        self.assertFalse(unprovisioned["canBuild"])
+        self.assertFalse(unprovisioned["managed"])
 
 
 if __name__ == "__main__":

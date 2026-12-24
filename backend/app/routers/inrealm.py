@@ -418,6 +418,10 @@ def get_parcel_build_permission(
     return {
         "parcelUuid": parcel,
         "canBuild": _identity_can_build_on_parcel(access, identity.avatar_uuid),
+        # managed == False means this parcel is not provisioned for InRealm:
+        # Viewers must keep their native offline/SL building entitlement there
+        # instead of treating absence of an ACL row as a Player-mode denial.
+        "managed": access is not None,
     }
 
 
