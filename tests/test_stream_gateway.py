@@ -433,7 +433,11 @@ class StreamGatewayTestCase(unittest.TestCase):
                 self.assertEqual(notice["type"], "viewers_revoked")
                 self.assertEqual(self._expect_closed(watcher), sig.CLOSE_UNAUTHORIZED)
 
-                # The publisher stays connected through a viewer revocation.
+                # The publisher is told to tear down the revoked watcher's peer
+                # and stays connected through a viewer revocation.
+                left = publisher.receive_json()
+                self.assertEqual(left["type"], "watcher_left")
+                self.assertTrue(left["payload"]["watcher_id"].startswith("view_"))
                 publisher.send_json({"v": 1, "type": "ping", "payload": {}})
                 self.assertEqual(publisher.receive_json()["type"], "pong")
 

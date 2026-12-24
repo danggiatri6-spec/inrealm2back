@@ -305,6 +305,9 @@ class SignalingHub:
         for watcher in watchers:
             await watcher.send("viewers_revoked", {"reason": reason})
             await watcher.close(CLOSE_UNAUTHORIZED, "viewers_revoked")
+            if channel.publisher is not None and not channel.publisher.closed:
+                # The publisher must tear down its peer for the revoked watcher.
+                await channel.publisher.send("watcher_left", {"watcher_id": watcher.client_id})
 
     async def end_session(self, session_id: str, reason: str = "closed") -> None:
         channel = self._channels.pop(session_id, None)
