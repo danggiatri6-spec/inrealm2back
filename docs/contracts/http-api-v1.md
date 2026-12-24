@@ -48,6 +48,14 @@ Owner credentials are tenant-scoped. Cloud must verify that the referenced Scene
 | `POST /api/v1/sl/region-presence` | Gateway | `RegionPresenceRequest` JSON | 200 `RegionPresenceResponse` | Resolve region binding and issue Viewer handoff URL |
 | `GET /api/v1/preview/{ticket}` | One-time ticket | None | 200 `PreviewBootstrap` | Redeem ticket and issue asset grants |
 | `GET /api/v1/delivery/assets/{grant}` | Asset grant | None | 200 raw bytes | Deliver exact authorized asset bytes |
+| `POST /api/v1/stream/sessions` | Owner | `StreamSessionCreate` JSON | 201 `StreamSessionCreated` | Create a Mobile Web Stream session; `publisher_token` returned once |
+| `GET /api/v1/stream/sessions` | Owner | None | 200 `StreamSessionOut[]` | List caller's stream sessions |
+| `GET /api/v1/stream/sessions/{session_id}` | Owner | None | 200 `StreamSessionOut` | Read stream session status and live watcher count |
+| `POST /api/v1/stream/sessions/{session_id}/view-tickets` | Owner or Publisher | None | 201 `StreamViewTicketOut` | Issue one-shot watch link (`<viewer>/watch/#t=<ticket>`) |
+| `POST /api/v1/stream/tickets/{ticket}/redeem` | View ticket | None | 200 `StreamRedeemOut` | Exchange ticket for short-lived view credential + signaling config |
+| `POST /api/v1/stream/sessions/{session_id}/revoke-viewers` | Owner or Publisher | None | 200 `StreamRevokeOut` | Revoke tickets/credentials and disconnect watchers |
+| `POST /api/v1/stream/sessions/{session_id}/close` | Owner or Publisher | None | 200 `StreamSessionOut` | End the session and disconnect everyone |
+| `WS /api/v1/stream/sessions/{session_id}/signal` | `hello` message | Companion envelope JSON | Companion envelope JSON | WebRTC signaling relay (see mobile-web-stream-gateway-v1.md) |
 | `GET /api/health/live` | Public | None | Health response | Process liveness |
 | `GET /api/health/ready` | Public | None | Readiness response | Dependency readiness |
 | `GET /preview/{ticket}` | Public ticket URL | None | Redirect | Redirect visitor to separately hosted Viewer |

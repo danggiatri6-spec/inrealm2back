@@ -10,6 +10,7 @@ This repository owns the Cloud backend implementation and operational documentat
 | API / Viewer contributors | [HTTP API Contract v1](contracts/http-api-v1.md) | Implementation-aligned endpoint, auth, request/response, error and client behavior reference; includes OpenAPI export/drift-check instructions |
 | API / Viewer contributors | [Shared data contract](contracts/shared-data-contract-v1.md) | Shared Scene, manifest, identity, visibility and compatibility rules |
 | Asset pipeline | [Scene asset delivery contract](contracts/scene-asset-panorama-delivery-v1.md) | Immutable revisions, asset identity and scoped delivery |
+| API / Viewer / Frontend contributors | [Mobile Web Stream Gateway API v1](contracts/mobile-web-stream-gateway-v1.md) | Stream sessions, one-shot view tickets, signaling WebSocket protocol and close codes |
 | SL integration | [Region presence API](integrations/sl-region-presence-api-v1.md) | Gateway authentication and SL presence handoff |
 | Operators | [Migration and deployment](operations/migration-and-deployment.md) | Production configuration, schema migration and acceptance boundary |
 | Storage operators | [Durable upload and blob collector design](operations/durable-upload-intents-and-blob-collector-design.md) | Crash-safe upload intent state machine and report-only orphan review |
