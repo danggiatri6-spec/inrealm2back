@@ -59,3 +59,13 @@ def init_db() -> None:
 
     if APP_ENV != "production":
         Base.metadata.create_all(bind=engine)
+        if DATABASE_URL.startswith("sqlite:"):
+            # create_all never alters an existing dev SQLite table. Apply the
+            # additive stream control column in place so local dev databases
+            # created before 0012 keep working; production uses Alembic.
+            with engine.begin() as conn:
+                columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(stream_sessions)")}
+                if columns and "allow_control" not in columns:
+                    conn.exec_driver_sql(
+                        "ALTER TABLE stream_sessions ADD COLUMN allow_control BOOLEAN NOT NULL DEFAULT 0"
+                    )

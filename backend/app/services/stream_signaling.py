@@ -176,6 +176,7 @@ class Connection:
     role: str
     session_id: str
     client_id: str  # "publisher" or the view credential id
+    allow_control: bool = False
     closed: bool = False
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     window_started: float = field(default_factory=time.monotonic)
@@ -217,6 +218,7 @@ class Connection:
 class _Channel:
     publisher: Connection | None = None
     watchers: dict[str, Connection] = field(default_factory=dict)
+    allow_control: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -609,12 +611,17 @@ class SignalingHub:
             self._gc(sid)
         return closed
 
-    async def register_publisher(self, session_id: str, ws: Any) -> tuple[Connection, list[str]]:
+    async def register_publisher(
+        self, session_id: str, ws: Any, allow_control: bool = False
+    ) -> tuple[Connection, list[str]]:
         await self.sweep_stale(session_id)
-        conn = Connection(ws=ws, role="publisher", session_id=session_id, client_id="publisher", last_seen=self._clock())
+        conn = Connection(
+            ws=ws, role="publisher", session_id=session_id, client_id="publisher", last_seen=self._clock()
+        )
         channel = self._channel(session_id)
         previous = channel.publisher
         channel.publisher = conn
+        channel.allow_control = allow_control
         existing: list[str] = []
         if self.bus is not None:
             await self.bus.publisher_set(session_id, self.instance_id, self._idle_seconds() * 1000)
@@ -626,7 +633,9 @@ class SignalingHub:
         existing.extend(channel.watchers.keys())
         return conn, existing
 
-    async def register_watcher(self, session_id: str, watcher_id: str, ws: Any, max_watchers: int) -> Connection | None:
+    async def register_watcher(
+        self, session_id: str, watcher_id: str, ws: Any, max_watchers: int, allow_control: bool = False
+    ) -> Connection | None:
         # Sweep idle/closed watchers first so they do not hold a slot forever.
         await self.sweep_stale(session_id)
         channel = self._channel(session_id)
@@ -642,9 +651,13 @@ class SignalingHub:
             if previous_same is not None:
                 await previous_same.send("error", {"code": "watcher_replaced", "message": "A newer watcher connection took over"})
                 await previous_same.close(CLOSE_TOO_MANY_WATCHERS, "watcher_replaced")
-        conn = Connection(ws=ws, role="watcher", session_id=session_id, client_id=watcher_id, last_seen=self._clock())
+        conn = Connection(
+            ws=ws, role="watcher", session_id=session_id, client_id=watcher_id, last_seen=self._clock(),
+            allow_control=allow_control,
+        )
         previous = channel.watchers.get(watcher_id)
         channel.watchers[watcher_id] = conn
+        channel.allow_control = allow_control
         if previous is not None and previous is not conn:
             await previous.close(CLOSE_TOO_MANY_WATCHERS, "watcher_replaced")
         await self._announce_watcher_joined(session_id, watcher_id)
@@ -665,6 +678,20 @@ class SignalingHub:
                 await watcher.send("publisher_joined", {})
         if self.bus is not None:
             await self._publish({"event": "publisher_joined", "session_id": session_id})
+
+    async def set_session_control_allowed(
+        self, session_id: str, allowed: bool, broadcast: bool = True
+    ) -> None:
+        """Apply live mobile-control enable/disable to this session's connections."""
+        channel = self._channels.get(session_id)
+        if channel is not None:
+            channel.allow_control = allowed
+            for watcher in list(channel.watchers.values()):
+                watcher.allow_control = allowed
+                if not watcher.closed:
+                    await watcher.send("control_state", {"allow_control": allowed})
+        if broadcast and self.bus is not None:
+            await self._publish({"event": "control_mode", "session_id": session_id, "allow_control": allowed})
 
     # -- relay ------------------------------------------------------------
 
@@ -863,6 +890,8 @@ class SignalingHub:
             await self.disconnect_watchers(session_id, str(event.get("reason", "revoked")), broadcast=False)
         elif kind == "session_ended":
             await self.end_session(session_id, str(event.get("reason", "closed")), broadcast=False)
+        elif kind == "control_mode":
+            await self.set_session_control_allowed(session_id, bool(event.get("allow_control", False)), broadcast=False)
 
 
 def build_default_hub() -> SignalingHub:

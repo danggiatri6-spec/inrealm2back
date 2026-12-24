@@ -353,6 +353,8 @@ class StreamSession(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|live|ended
     quality_preset: Mapped[str] = mapped_column(String(16), default="480p24")
     max_watchers: Mapped[int] = mapped_column(Integer, default=1)
+    # Mobile touch control is opt-in per stream session (default watch-only).
+    allow_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

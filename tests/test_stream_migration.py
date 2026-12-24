@@ -43,12 +43,12 @@ class StreamMigrationTests(unittest.TestCase):
                 for table in ("stream_sessions", "stream_view_tickets", "stream_view_credentials"):
                     self.assertIn(table, tables)
                 version = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-                self.assertEqual(version, "0011_stream_sessions")
+                self.assertEqual(version, "0012_stream_control")
                 session_columns = {
                     row[1] for row in connection.execute("PRAGMA table_info(stream_sessions)")
                 }
                 self.assertTrue(
-                    {"publisher_token_hash", "status", "max_watchers", "expires_at", "viewers_revoked_at"}
+                    {"publisher_token_hash", "status", "max_watchers", "expires_at", "viewers_revoked_at", "allow_control"}
                     <= session_columns
                 )
             finally:

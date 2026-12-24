@@ -371,6 +371,11 @@ class AgentDeploymentClaimOut(BaseModel):
 class StreamSessionCreate(BaseModel):
     quality_preset: Literal["480p24", "540p30", "720p30"] = "480p24"
     max_watchers: int | None = Field(default=None, ge=1, le=4)
+    allow_control: bool = False
+
+
+class StreamControlToggle(BaseModel):
+    allow_control: bool
 
 
 class StreamSessionOut(BaseModel):
@@ -379,6 +384,7 @@ class StreamSessionOut(BaseModel):
     quality_preset: str
     max_watchers: int
     connected_watchers: int
+    allow_control: bool = False
     created_at: datetime
     activated_at: datetime | None
     ended_at: datetime | None
@@ -409,3 +415,4 @@ class StreamRedeemOut(BaseModel):
     credential_expires_at: datetime
     signaling_url: str
     ice_servers: list[dict[str, Any]]
+    allow_control: bool = False

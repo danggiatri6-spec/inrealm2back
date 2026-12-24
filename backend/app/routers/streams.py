@@ -25,6 +25,7 @@ from ..models import StreamSession, StreamViewCredential, StreamViewTicket
 from ..schemas import (
     StreamRedeemOut,
     StreamRevokeOut,
+    StreamControlToggle,
     StreamSessionCreate,
     StreamSessionCreated,
     StreamSessionOut,
@@ -70,6 +71,7 @@ async def _session_out(session: StreamSession) -> dict[str, Any]:
         "quality_preset": session.quality_preset,
         "max_watchers": session.max_watchers,
         "connected_watchers": await sig.signaling_hub.total_watcher_count(session.id),
+        "allow_control": bool(session.allow_control),
         "created_at": session.created_at,
         "activated_at": session.activated_at,
         "ended_at": session.ended_at,
@@ -119,6 +121,7 @@ async def create_stream_session(
         status="pending",
         quality_preset=body.quality_preset,
         max_watchers=body.max_watchers or STREAM_MAX_WATCHERS,
+        allow_control=body.allow_control,
         created_at=now,
         expires_at=now + timedelta(seconds=STREAM_SESSION_TTL),
     )
@@ -257,7 +260,29 @@ def redeem_view_ticket(ticket: str, db: Session = Depends(get_db)) -> StreamRede
         credential_expires_at=credential_expires_at,
         signaling_url=_signaling_url(session.id),
         ice_servers=list(STREAM_ICE_SERVERS),
+        allow_control=bool(session.allow_control),
     )
+
+
+@router.patch("/sessions/{session_id}/control", response_model=StreamSessionOut)
+async def set_stream_control(
+    body: StreamControlToggle,
+    session: StreamSession = Depends(require_session_control),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Enable or disable mobile touch control for an active stream session.
+
+    Uses publisher token or owning Owner API key. Updates the in-memory hub
+    channel under the same per-session lock used by watcher registration so a
+    disable takes effect immediately for already connected watchers too.
+    """
+    hub = sig.signaling_hub
+    async with hub.session_lock(session.id):
+        session.allow_control = body.allow_control
+        db.commit()
+        db.refresh(session)
+        await hub.set_session_control_allowed(session.id, body.allow_control)
+    return await _session_out(session)
 
 
 @router.post("/sessions/{session_id}/revoke-viewers", response_model=StreamRevokeOut)
@@ -340,7 +365,7 @@ def _authorize_ws(session_id: str, role: str, credential: str) -> tuple[dict[str
                 session.activated_at = now
             session.last_publisher_seen_at = now
             db.commit()
-            return {"role": "publisher", "status": "live"}, "", ""
+            return {"role": "publisher", "status": "live", "allow_control": bool(session.allow_control)}, "", ""
 
         credential_row = (
             db.query(StreamViewCredential)
@@ -359,6 +384,7 @@ def _authorize_ws(session_id: str, role: str, credential: str) -> tuple[dict[str
             "role": "watcher",
             "watcher_id": credential_row.id,
             "max_watchers": session.max_watchers,
+            "allow_control": bool(session.allow_control),
             "status": _effective_status(session, now),
         }, "", ""
     finally:
@@ -419,7 +445,9 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
             }.get(error_code or "", sig.CLOSE_UNAUTHORIZED)
             reject = (code, reason)
         elif role == "publisher":
-            conn, existing_watchers = await hub.register_publisher(session_id, websocket)
+            conn, existing_watchers = await hub.register_publisher(
+                session_id, websocket, allow_control=limits.get("allow_control", False)
+            )
             await conn.send(
                 "hello_ok",
                 {
@@ -437,7 +465,10 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
         else:
             watcher_id = limits["watcher_id"]
             try:
-                conn = await hub.register_watcher(session_id, watcher_id, websocket, limits["max_watchers"])
+                conn = await hub.register_watcher(
+                    session_id, watcher_id, websocket, limits["max_watchers"],
+                    allow_control=limits.get("allow_control", False),
+                )
             except Exception:
                 # Capacity store (Redis) unavailable: fail closed with a
                 # retryable close code rather than admitting an uncounted watcher.

@@ -166,12 +166,18 @@ STREAM_HELLO_TIMEOUT = float(os.getenv("INREALM_STREAM_HELLO_TIMEOUT", "5"))
 # STREAM_WATCHER_IDLE_SECONDS are treated as dead and their slot is released.
 STREAM_HEARTBEAT_SECONDS = float(os.getenv("INREALM_STREAM_HEARTBEAT_SECONDS", "20"))
 STREAM_WATCHER_IDLE_SECONDS = float(os.getenv("INREALM_STREAM_WATCHER_IDLE_SECONDS", str(STREAM_HEARTBEAT_SECONDS * 3)))
+# Mobile touch control commands get their own token bucket so stick motion does
+# not exhaust the generic signaling budget or drop video signaling sockets.
+STREAM_CONTROL_MAX_PER_SEC = float(os.getenv("INREALM_STREAM_CONTROL_MAX_PER_SEC", "30"))
+STREAM_CONTROL_BURST = int(os.getenv("INREALM_STREAM_CONTROL_BURST", "60"))
 if STREAM_TICKET_TTL <= 0 or STREAM_CREDENTIAL_TTL <= 0 or STREAM_SESSION_TTL <= 0:
     raise RuntimeError("INREALM_STREAM_* TTL settings must be positive")
 if STREAM_MAX_WATCHERS < 1 or STREAM_MAX_WATCHERS > 4:
     raise RuntimeError("INREALM_STREAM_MAX_WATCHERS must be between 1 and 4")
 if STREAM_HEARTBEAT_SECONDS <= 0 or STREAM_WATCHER_IDLE_SECONDS < STREAM_HEARTBEAT_SECONDS:
     raise RuntimeError("INREALM_STREAM_WATCHER_IDLE_SECONDS must be >= INREALM_STREAM_HEARTBEAT_SECONDS > 0")
+if STREAM_CONTROL_MAX_PER_SEC <= 0 or STREAM_CONTROL_BURST < 1:
+    raise RuntimeError("INREALM_STREAM_CONTROL_MAX_PER_SEC must be > 0 and BURST >= 1")
 
 
 def _parse_ice_servers(raw: str) -> list[dict]:
