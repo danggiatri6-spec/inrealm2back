@@ -52,7 +52,7 @@ class StreamControlCapabilityTests(StreamGatewayTestCase):
             cred = self.client.post(f"/api/v1/stream/tickets/{ticket}/redeem").json()["view_credential"]
             with self.client.websocket_connect(f"/api/v1/stream/sessions/{sid}/signal") as w_ws:
                 w_ws.send_json(_hello("watcher", cred))
-                self.assertEqual(w_ws.receive_json()["type"], "hello_ok")
+                self.assertTrue(w_ws.receive_json()["payload"]["allow_control"])
                 self.assertIsNotNone(pub_ws.receive_json())  # watcher_joined
 
                 off = self.client.patch(

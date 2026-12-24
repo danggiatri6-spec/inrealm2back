@@ -486,6 +486,7 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
                         "session_id": session_id,
                         "status": limits["status"],
                         "watcher_id": watcher_id,
+                        "allow_control": limits.get("allow_control", False),
                         "ice_servers": list(STREAM_ICE_SERVERS),
                         "heartbeat_seconds": sig.HEARTBEAT_SECONDS,
                     },
