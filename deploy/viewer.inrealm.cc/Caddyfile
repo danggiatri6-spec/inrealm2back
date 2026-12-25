@@ -1,0 +1,64 @@
+# InRealm2 - single-domain production site: https://viewer.inrealm.cc
+#
+#   /api/*      -> Cloud API (FastAPI on 127.0.0.1:8000, published by docker compose)
+#   /preview/*  -> /viewer/index.html (static rewrite; the page reads the ticket from the path)
+#   /*          -> static files of inrealm2-frontend/web (/viewer/, /owner/, /config.js)
+#
+# Include this file from the main Caddyfile on the server:
+#   import /opt/inrealm/inrealm2-cloud/deploy/viewer.inrealm.cc/Caddyfile
+# Caddy obtains and renews the Let's Encrypt certificate automatically
+# (DNS A/AAAA for viewer.inrealm.cc must point at this server; ports 80/443 open).
+
+viewer.inrealm.cc {
+	encode zstd gzip
+
+	# Largest accepted GLB / .inrealm upload is 64 MiB (67.1 MB); allow headroom
+	# for multipart framing.
+	request_body {
+		max_size 70MB
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# Cloud API. Caddy forwards X-Forwarded-For / X-Forwarded-Proto by default.
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Preview links: https://viewer.inrealm.cc/preview/<ticket>
+	handle /preview/* {
+		root * /opt/inrealm/inrealm2-frontend/web
+		rewrite * /viewer/index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# Owner Console. To password-protect it, uncomment basic_auth and put the
+	# output of `caddy hash-password` in place of the placeholder.
+	handle /owner/* {
+		# basic_auth {
+		# 	owner REPLACE_WITH_OUTPUT_OF_caddy_hash-password
+		# }
+		root * /opt/inrealm/inrealm2-frontend/web
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# Runtime config must never be cached by browsers or CDNs.
+	handle /config.js {
+		root * /opt/inrealm/inrealm2-frontend/web
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# Everything else: static site root.
+	handle {
+		root * /opt/inrealm/inrealm2-frontend/web
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
+}

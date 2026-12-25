@@ -1,0 +1,48 @@
+name: inrealm2
+
+# Production stack for https://viewer.inrealm.cc
+#
+# config.py refuses to start in production unless PostgreSQL uses sslmode=require
+# (or stronger), Redis uses rediss:// (TLS) and storage is S3-compatible. A plain
+# postgres/redis container (as in the repository's development docker-compose.yml)
+# therefore cannot be used here: point INREALM_DATABASE_URL / INREALM_REDIS_URL at
+# managed TLS services (see .env.production.example).
+#
+# The API is published on the host loopback only. Caddy (running on the host) is
+# the single public entry point.
+
+services:
+  migrate:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: inrealm2-cloud:production
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    env_file: .env
+    restart: "no"
+
+  api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: inrealm2-cloud:production
+    env_file: .env
+    environment:
+      INREALM_DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - blobdata:/app/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  blobdata:

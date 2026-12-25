@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.DS_Store
+data/
+*.db
+*.sqlite
+*.log
+
+# --- production deployment secrets / local state ---
+.env.*
+!.env.example
+!.env.production.example
+.env.production
+data/*.db
+data/storage/
+*.pem
+*.key
