@@ -123,6 +123,18 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             self.assertEqual(dep.json()["status"], "queued")
             self.assertEqual(dep.json()["region_name"], "InRealm Sandbox")
 
+            mismatched_target = self.client.post(
+                "/api/v1/deployments",
+                headers=self.owner_headers,
+                json={
+                    "scene_id": scene_id,
+                    "gateway_id": gw["id"],
+                    "region_name": "Unbound Region",
+                    "region_corner": "<0, 0, 0>",
+                },
+            )
+            self.assertEqual(mismatched_target.status_code, 409, mismatched_target.text)
+
             # SL Hybrid Viewer Agent claims deployment
             claim = self.client.post(
                 "/api/v1/sl/deployments/claim",
