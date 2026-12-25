@@ -1073,3 +1073,63 @@ def rez_scene_for_avatar(
         "binding": _binding_summary(target_row),
         "unbound_bindings": unbound,
     }
+
+
+@router.post("/scenes/{scene_id}/placement")
+def save_scene_placement_and_env(
+    scene_id: str,
+    body: SaveScenePlacementRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Save scene anchor/yaw and shared environment settings using SL identity HMAC (no gateway token)."""
+    _require_scene_rez_avatar(db, identity)
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+
+    updated_binding = None
+    q = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
+    if body.region_name.strip():
+        q = q.filter(RegionBinding.region_name.ilike(body.region_name.strip()))
+    binding = q.order_by(RegionBinding.id.desc()).first()
+    if binding is not None:
+        if body.anchor_x is not None:
+            binding.anchor_x = body.anchor_x
+        if body.anchor_y is not None:
+            binding.anchor_y = body.anchor_y
+        if body.anchor_z is not None:
+            binding.anchor_z = body.anchor_z
+            binding.elevation_mode = "fixed_altitude"
+            binding.fixed_altitude_m = body.anchor_z
+            binding.placement_mode = "manual_anchor"
+        if body.rotation_yaw_deg is not None:
+            binding.rotation_yaw_deg = body.rotation_yaw_deg
+        updated_binding = binding
+
+    if (body.env_settings is not None or body.audio_stream_url is not None) and scene.current_revision >= 1:
+        rev = (
+            db.query(SceneRevision)
+            .filter(
+                SceneRevision.scene_id == scene.id,
+                SceneRevision.revision_number == scene.current_revision,
+            )
+            .one_or_none()
+        )
+        if rev is not None:
+            manifest = json.loads(rev.manifest_json or "{}")
+            if body.env_settings is not None:
+                manifest["env_settings"] = body.env_settings
+            if body.audio_stream_url is not None:
+                manifest["audio_stream_url"] = body.audio_stream_url
+            rev.manifest_json = json.dumps(manifest, ensure_ascii=False)
+
+    db.commit()
+    if updated_binding is not None:
+        db.refresh(updated_binding)
+    return {
+        "ok": True,
+        "scene_id": scene.id,
+        "avatar_name": identity.username,
+        "binding": _binding_summary(updated_binding) if updated_binding else None,
+    }
