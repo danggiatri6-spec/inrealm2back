@@ -56,6 +56,21 @@ class Scene(Base):
     bindings: Mapped[list[RegionBinding]] = relationship(back_populates="scene", cascade="all, delete-orphan")
 
 
+class SceneAvatarGrant(Base):
+    """Explicit permission for one SL avatar to rez one non-public scene."""
+
+    __tablename__ = "scene_avatar_grants"
+    __table_args__ = (UniqueConstraint("scene_id", "avatar_uuid", name="uq_scene_avatar_grant"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    scene_id: Mapped[str] = mapped_column(ForeignKey("scenes.id", ondelete="CASCADE"), index=True)
+    avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    granted_by_owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class SceneRevision(Base):
     __tablename__ = "scene_revisions"
     __table_args__ = (UniqueConstraint("scene_id", "revision_number", name="uq_scene_revision"),)
