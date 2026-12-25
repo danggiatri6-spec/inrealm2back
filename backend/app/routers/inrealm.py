@@ -185,6 +185,49 @@ def get_parcel_access(
     }
 
 
+@router.put("/region-owner/parcels/{parcel_uuid}/access")
+def region_owner_set_parcel_access(
+    parcel_uuid: str,
+    body: ParcelAccessUpdate,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Region Owner may manage ACLs only inside a server-bound region grant."""
+    parcel = _parcel_uuid(parcel_uuid)
+    binding = _active_parcel_binding(db, parcel)
+    if not _has_region_owner_grant(db, identity, binding):
+        raise HTTPException(status_code=403, detail="Avatar is not a Region Owner for this bound region")
+    parcel_owner = _normalize_avatar_uuid(body.parcel_owner_avatar_uuid)
+    builders = sorted({_normalize_avatar_uuid(value) for value in body.builder_avatar_uuids})
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+    ).one_or_none()
+    if access is None:
+        access = InRealmParcelAccess(
+            parcel_uuid=parcel,
+            manager_owner_id=f"region-owner:{identity.avatar_uuid}",
+            parcel_owner_avatar_uuid=parcel_owner,
+            builder_avatar_uuids_json=json.dumps(builders),
+            enabled=body.enabled,
+        )
+        db.add(access)
+    else:
+        access.parcel_owner_avatar_uuid = parcel_owner
+        access.builder_avatar_uuids_json = json.dumps(builders)
+        access.enabled = body.enabled
+        access.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {
+        "parcelUuid": parcel,
+        "parcelOwnerAvatarUuid": parcel_owner,
+        "builderAvatarUuids": builders,
+        "enabled": access.enabled,
+        "managedBy": "region_owner",
+        "regionName": binding.region_name,
+        "regionCorner": binding.region_corner,
+    }
+
+
 @router.delete("/owner/parcels/{parcel_uuid}/access")
 def delete_parcel_access(
     parcel_uuid: str,
