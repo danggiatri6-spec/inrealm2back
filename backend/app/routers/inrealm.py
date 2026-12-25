@@ -78,7 +78,18 @@ def get_parcel_build_permission(
         InRealmParcelAccess.parcel_uuid == parcel,
     ).one_or_none()
     if access is None:
-        return {"parcelUuid": parcel, "managed": False, "canBuild": False}
+        # A live InRealm RegionBinding also makes this a managed parcel. If its
+        # explicit ACL is missing, the Viewer must not mistake it for ordinary
+        # unmanaged SL land and expose Creator mode.
+        binding = db.query(RegionBinding).filter(
+            RegionBinding.parcel_id == parcel,
+            RegionBinding.enabled.is_(True),
+        ).one_or_none()
+        return {
+            "parcelUuid": parcel,
+            "managed": binding is not None,
+            "canBuild": False,
+        }
 
     builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
     can_build = bool(
