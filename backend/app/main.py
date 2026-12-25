@@ -266,6 +266,7 @@ app.add_middleware(
         "Content-Type",
         "X-API-Key",
         "X-InRealm-Gateway",
+        "X-InRealm-Stream-Publisher",
         "X-InRealm-Provisioning-Key",
         "X-InRealm-SL-Avatar-UUID",
         "X-InRealm-SL-Username",
