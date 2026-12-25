@@ -90,24 +90,27 @@ def create_deployment(
     if gw is None or gw.revoked:
         raise HTTPException(status_code=404, detail="Gateway not found or revoked")
 
-    # Resolve region from request or fall back to active binding
-    region_name = body.region_name.strip()
-    region_corner = body.region_corner.strip()
-    if not region_name:
-        binding = (
-            db.query(RegionBinding)
-            .filter(
-                RegionBinding.gateway_id == gw.id,
-                RegionBinding.scene_id == scene.id,
-                RegionBinding.enabled.is_(True),
-            )
-            .order_by(RegionBinding.id.desc())
-            .first()
+    # Deployment targets must resolve to an enabled binding owned by this
+    # exact gateway and scene; caller-supplied region labels cannot bypass it.
+    requested_region = body.region_name.strip()
+    requested_corner = body.region_corner.strip()
+    binding_query = db.query(RegionBinding).filter(
+        RegionBinding.gateway_id == gw.id,
+        RegionBinding.scene_id == scene.id,
+        RegionBinding.enabled.is_(True),
+    )
+    if requested_region:
+        binding_query = binding_query.filter(RegionBinding.region_name == requested_region)
+    if requested_corner:
+        binding_query = binding_query.filter(RegionBinding.region_corner == requested_corner)
+    binding = binding_query.order_by(RegionBinding.id.desc()).first()
+    if binding is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Deployment target must match an enabled Scene/Gateway region binding",
         )
-        if binding:
-            region_name = binding.region_name
-            if not region_corner:
-                region_corner = binding.region_corner
+    region_name = binding.region_name
+    region_corner = binding.region_corner
 
     now = datetime.now(timezone.utc)
     dep = SceneDeployment(
@@ -247,6 +250,25 @@ def claim_next_deployment(
         return None
     db.commit()
     db.refresh(dep)
+
+    binding = (
+        db.query(RegionBinding)
+        .filter(
+            RegionBinding.gateway_id == gateway.id,
+            RegionBinding.scene_id == dep.scene_id,
+            RegionBinding.region_name == dep.region_name,
+            RegionBinding.region_corner == dep.region_corner,
+            RegionBinding.enabled.is_(True),
+        )
+        .one_or_none()
+    )
+    if binding is None:
+        dep.status = "failed"
+        dep.stage = "aborted"
+        dep.error_message = "Deployment region binding is no longer enabled"
+        dep.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        return None
 
     scene = db.query(Scene).filter(Scene.id == dep.scene_id).one_or_none()
     if scene is None or scene.status != "published":
