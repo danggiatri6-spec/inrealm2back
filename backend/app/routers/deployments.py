@@ -269,6 +269,7 @@ def claim_next_deployment(
         dep.status = "failed"
         dep.stage = "aborted"
         dep.error_message = "Deployment region binding is no longer enabled"
+        dep.claim_token_hash = None
         dep.updated_at = datetime.now(timezone.utc)
         db.commit()
         return None
@@ -278,6 +279,7 @@ def claim_next_deployment(
         dep.status = "failed"
         dep.stage = "aborted"
         dep.error_message = "Scene is no longer published"
+        dep.claim_token_hash = None
         dep.updated_at = datetime.now(timezone.utc)
         db.commit()
         return None
@@ -294,6 +296,7 @@ def claim_next_deployment(
         dep.status = "failed"
         dep.stage = "aborted"
         dep.error_message = "Target revision not found"
+        dep.claim_token_hash = None
         dep.updated_at = datetime.now(timezone.utc)
         db.commit()
         return None
