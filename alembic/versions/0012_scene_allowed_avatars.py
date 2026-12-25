@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0012_scene_allowed_avatars"
-down_revision = "0011_scene_root_region_binding"
+down_revision = "0010_inrealm_parcel_access"
 branch_labels = None
 depends_on = None
 
