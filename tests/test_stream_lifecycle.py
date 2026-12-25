@@ -81,7 +81,11 @@ class StreamLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 expired = db.get(StreamSession, "expired-live")
                 active = db.get(StreamSession, "still-active")
                 self.assertEqual(expired.status, "ended")
-                self.assertEqual(expired.ended_at, now)
+                self.assertIsNotNone(expired.ended_at)
+                stored_ended_at = expired.ended_at
+                if stored_ended_at.tzinfo is None:
+                    stored_ended_at = stored_ended_at.replace(tzinfo=timezone.utc)
+                self.assertEqual(stored_ended_at, now)
                 self.assertEqual(active.status, "live")
                 self.assertIsNone(active.ended_at)
             finally:
