@@ -162,8 +162,8 @@ STREAM_CREDENTIAL_TTL = int(os.getenv("INREALM_STREAM_CREDENTIAL_TTL", "900"))
 STREAM_SESSION_TTL = int(os.getenv("INREALM_STREAM_SESSION_TTL", "43200"))
 STREAM_MAX_WATCHERS = int(os.getenv("INREALM_STREAM_MAX_WATCHERS", "1"))
 STREAM_HELLO_TIMEOUT = float(os.getenv("INREALM_STREAM_HELLO_TIMEOUT", "5"))
-# The server tells clients this heartbeat interval; watchers that stay silent for
-# STREAM_WATCHER_IDLE_SECONDS are treated as dead and their slot is released.
+# The server tells clients this heartbeat interval; publishers and watchers
+# that stay silent for STREAM_WATCHER_IDLE_SECONDS are treated as disconnected.
 STREAM_HEARTBEAT_SECONDS = float(os.getenv("INREALM_STREAM_HEARTBEAT_SECONDS", "20"))
 STREAM_WATCHER_IDLE_SECONDS = float(os.getenv("INREALM_STREAM_WATCHER_IDLE_SECONDS", str(STREAM_HEARTBEAT_SECONDS * 3)))
 # Mobile touch control commands get their own token bucket so stick motion does
