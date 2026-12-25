@@ -193,6 +193,40 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             )
             self.assertEqual(failed_claim.status_code, 200, failed_claim.text)
             self.assertEqual(failed_claim.json()["deployment"]["id"], failed_id)
+            forward_progress = self.client.post(
+                f"/api/v1/sl/deployments/{failed_id}/progress",
+                headers={"X-InRealm-Gateway": gw["token"]},
+                json={
+                    "status": "parsing",
+                    "stage": "Parsing",
+                    "upload_progress": 25,
+                    "deploy_progress": 0,
+                },
+            )
+            self.assertEqual(forward_progress.status_code, 200, forward_progress.text)
+            backwards_progress = self.client.post(
+                f"/api/v1/sl/deployments/{failed_id}/progress",
+                headers={"X-InRealm-Gateway": gw["token"]},
+                json={
+                    "status": "downloading",
+                    "stage": "Backwards status",
+                    "upload_progress": 25,
+                    "deploy_progress": 0,
+                },
+            )
+            self.assertEqual(backwards_progress.status_code, 409, backwards_progress.text)
+            backwards_percent = self.client.post(
+                f"/api/v1/sl/deployments/{failed_id}/progress",
+                headers={"X-InRealm-Gateway": gw["token"]},
+                json={
+                    "status": "parsing",
+                    "stage": "Backwards percentage",
+                    "upload_progress": 10,
+                    "deploy_progress": 0,
+                },
+            )
+            self.assertEqual(backwards_percent.status_code, 409, backwards_percent.text)
+
             failed_report = self.client.post(
                 f"/api/v1/sl/deployments/{failed_id}/progress",
                 headers={"X-InRealm-Gateway": gw["token"]},
