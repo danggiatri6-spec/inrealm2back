@@ -1,6 +1,7 @@
 """InRealm2 Cloud API entrypoint."""
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -356,14 +357,26 @@ async def digest_lock_unavailable(request: Request, exc: DigestLockUnavailable):
 async def on_startup() -> None:
     init_db()
     from .services.stream_signaling import start_signaling_hub
+    from .services.stream_lifecycle import run_stream_expiry_sweeper
 
     await start_signaling_hub()
+    app.state.stream_expiry_stop = asyncio.Event()
+    app.state.stream_expiry_task = asyncio.create_task(
+        run_stream_expiry_sweeper(app.state.stream_expiry_stop),
+        name="inrealm-stream-expiry-sweeper",
+    )
 
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
     from .services.stream_signaling import stop_signaling_hub
 
+    stop_event = getattr(app.state, "stream_expiry_stop", None)
+    task = getattr(app.state, "stream_expiry_task", None)
+    if stop_event is not None:
+        stop_event.set()
+    if task is not None:
+        await task
     await stop_signaling_hub()
 
 
