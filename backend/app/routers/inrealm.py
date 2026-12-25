@@ -61,6 +61,34 @@ def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIden
     return access
 
 
+@router.get("/parcels/{parcel_uuid}/build-permission")
+def get_parcel_build_permission(
+    parcel_uuid: str,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return the authenticated avatar's build permission for an InRealm parcel.
+
+    A missing ACL means the parcel is not managed by this InRealm ACL system;
+    a disabled ACL remains managed but denies Creator mode. Mutating endpoints
+    continue to enforce the ACL independently.
+    """
+    parcel = _parcel_uuid(parcel_uuid)
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+    ).one_or_none()
+    if access is None:
+        return {"parcelUuid": parcel, "managed": False, "canBuild": False}
+
+    builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
+    can_build = bool(
+        access.enabled
+        and (
+            identity.avatar_uuid == access.parcel_owner_avatar_uuid
+            or identity.avatar_uuid in builders
+        )
+    )
+    return {"parcelUuid": parcel, "managed": True, "canBuild": can_build}
 @router.put("/owner/parcels/{parcel_uuid}/access")
 def set_parcel_access(
     parcel_uuid: str,
