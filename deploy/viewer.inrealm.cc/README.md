@@ -78,7 +78,7 @@ openssl rand -hex 32
 - TURN 主机必须有公网可达的 UDP relay 端口范围，并按服务商/防火墙规则开放；建议同时配置 TCP/TLS 监听以覆盖受限网络。
 - TURN URI 中的主机名必须与证书匹配（使用 `turns:` 时），证书链必须受手机系统信任。
 - 使用 Coturn REST API（`use-auth-secret` + `static-auth-secret`）启用短期凭据；`.env` 中的共享密钥只保存在后端，不要复用 Cloud、Redis、数据库或服务器管理密码。建议设置合理的 TURN 用户配额、带宽限制和凭据有效期。
-- 后端启动时会拒绝 STUN-only 或缺少 TURN 凭据的生产配置。此项只验证配置结构，不代表公网 TURN 已连通；上线验收仍须从手机蜂窝网络完成 ICE relay 测试。
+- 后端启动时会拒绝 STUN-only、缺少 TURN 共享密钥或密钥长度不足的生产配置。此项只验证配置结构，不代表公网 TURN 已连通；上线验收仍须从手机蜂窝网络完成 ICE relay 测试。
 
 ---
 
