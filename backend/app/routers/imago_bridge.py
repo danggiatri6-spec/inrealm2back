@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -66,7 +67,8 @@ def _decode_claims(authorization: str | None) -> dict[str, Any]:
         or claims.get("iss") != "imago"
         or claims.get("aud") != "inrealm-scene-bridge"
         or claims.get("role") not in {"creator", "admin"}
-        or "scene:write" not in claims.get("scope", [])
+        or not isinstance(claims.get("scope"), list)
+        or "scene:write" not in claims["scope"]
         or not isinstance(claims.get("iat"), int)
         or not isinstance(claims.get("exp"), int)
         or claims["iat"] > now + 30
@@ -263,7 +265,7 @@ async def save_imago_scene(
 
             previous_revision = scene.current_revision
             next_revision = previous_revision + 1
-            now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+            now = datetime.now(timezone.utc)
             claimed = db.execute(
                 update(Scene)
                 .where(Scene.id == scene.id, Scene.owner_id == owner_id, Scene.current_revision == previous_revision)
