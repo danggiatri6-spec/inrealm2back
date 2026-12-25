@@ -282,6 +282,7 @@ class SceneDeployment(Base):
     region_corner: Mapped[str] = mapped_column(String(128), default="")
     # queued | downloading | parsing | uploading_meshes | uploading_materials | creating_objects | applying_transforms | completed | failed
     status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    claim_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     stage: Mapped[str] = mapped_column(String(64), default="queued")
     upload_progress: Mapped[int] = mapped_column(Integer, default=0)
     deploy_progress: Mapped[int] = mapped_column(Integer, default=0)
