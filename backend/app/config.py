@@ -209,6 +209,29 @@ def _parse_stream_ice_servers(raw: str) -> list[dict]:
     return servers
 
 
+def _validate_production_turn(servers: list[dict]) -> None:
+    """Require an authenticated TURN relay; STUN-only is insufficient for carrier NAT."""
+    for server in servers:
+        urls = server.get("urls", [])
+        if isinstance(urls, str):
+            urls = [urls]
+        has_turn = any(url.startswith(("turn:", "turns:")) for url in urls)
+        if (
+            has_turn
+            and isinstance(server.get("username"), str)
+            and server["username"].strip()
+            and isinstance(server.get("credential"), str)
+            and server["credential"].strip()
+        ):
+            return
+    raise RuntimeError(
+        "Production INREALM_STREAM_ICE_SERVERS must include at least one authenticated "
+        "TURN/TURNS server with non-empty username and credential; STUN-only is not sufficient"
+    )
+
+
 STREAM_ICE_SERVERS = _parse_stream_ice_servers(os.getenv("INREALM_STREAM_ICE_SERVERS", ""))
-if APP_ENV == "production" and not STREAM_ICE_SERVERS:
-    raise RuntimeError("INREALM_STREAM_ICE_SERVERS must configure STUN/TURN in production")
+if APP_ENV == "production":
+    if not STREAM_ICE_SERVERS:
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must configure STUN/TURN in production")
+    _validate_production_turn(STREAM_ICE_SERVERS)
