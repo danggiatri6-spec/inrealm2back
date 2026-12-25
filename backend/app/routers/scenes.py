@@ -281,10 +281,16 @@ def list_scene_assets(
 
     if current_revision is not None:
         try:
-            from packages.scene_pack.inrealm_scene_pack import validate_manifest
+            from packages.scene_pack.inrealm_scene_pack import (
+                validate_manifest,
+                validate_v2_scene_manifest,
+            )
 
             manifest = json.loads(current_revision.manifest_json)
-            manifest_paths = sorted(validate_manifest(manifest))
+            if manifest.get("formatVersion") == 2:
+                manifest_paths = sorted(validate_v2_scene_manifest(manifest))
+            else:
+                manifest_paths = sorted(validate_manifest(manifest))
             current_rows = (
                 db.query(RevisionAsset)
                 .filter(RevisionAsset.revision_id == current_revision.id)
