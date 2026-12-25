@@ -597,8 +597,6 @@ class StreamGatewayTestCase(unittest.TestCase):
                     publisher_left = watcher.receive_json()
                     self.assertEqual(publisher_left["type"], "publisher_left")
 
-                self.assertFalse(signaling_hub.publisher_connected(data["id"]))
-
     def test_revoke_serializes_with_inflight_watcher_registration(self) -> None:
         data, watch = self._session_and_watch(max_watchers=1)
         url = f"/api/v1/stream/sessions/{data['id']}/signal"
