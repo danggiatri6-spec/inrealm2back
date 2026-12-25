@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm
+from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, imago_bridge
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -56,7 +56,7 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-SL-Avatar-UUID",
                 "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",
             },
-            "GatewayToken": {
+            "ImagoExportToken": {\n                "type": "http",\n                "scheme": "bearer",\n                "bearerFormat": "opaque",\n                "description": "Single-use, short-lived token issued by the Imago API for one authorized source scene.",\n            },\n            "GatewayToken": {
                 "type": "apiKey",
                 "in": "header",
                 "name": "X-InRealm-Gateway",
@@ -73,7 +73,7 @@ def _openapi_with_auth_schemes() -> dict:
             security = None
             if path.startswith("/api/v1/admin/owners"):
                 security = [{"ProvisioningKey": []}]
-            elif path.startswith("/api/v1/sl/"):
+            elif path.startswith("/api/v1/integrations/imago/"):\n                security = [{"ImagoExportToken": []}]\n            elif path.startswith("/api/v1/sl/"):
                 security = [{"GatewayToken": []}]
             elif path.startswith("/api/v1/inrealm/") and path != "/api/v1/inrealm/guest-orders":
                 security = [{"SLViewerIdentity": []}]
@@ -270,7 +270,7 @@ app.include_router(sl.router)
 app.include_router(inrealm.router)
 app.include_router(preview.router)
 app.include_router(packs.router)
-app.include_router(deployments.router)
+app.include_router(deployments.router)\napp.include_router(imago_bridge.router)
 
 
 
