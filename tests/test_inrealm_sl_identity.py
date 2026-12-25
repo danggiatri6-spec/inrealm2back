@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app import security
 from backend.app.database import Base, get_db
 from backend.app.main import app
-from backend.app.models import ViewerSession
+from backend.app.models import InRealmParcelAccess, ViewerSession
 from backend.app.routers import owners
 from backend.app.security import hash_token, require_sl_avatar
 
@@ -155,6 +155,31 @@ class TestViewerSessionIdentity(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {"items": []})
+
+    def test_parcel_build_permission_endpoint_uses_session_identity(self) -> None:
+        created = self._mint(avatar_uuid=AVATAR_A)
+        token = created["session_token"]
+        parcel_uuid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        with self.Session() as db:
+            db.add(InRealmParcelAccess(
+                parcel_uuid=parcel_uuid,
+                manager_owner_id="owner-console-test",
+                parcel_owner_avatar_uuid=AVATAR_A,
+                builder_avatar_uuids_json="[]",
+                enabled=True,
+            ))
+            db.commit()
+
+        response = self.client.get(
+            f"/api/v1/inrealm/parcels/{parcel_uuid}/build-permission",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "parcelUuid": parcel_uuid,
+            "managed": True,
+            "canBuild": True,
+        })
 
     def test_self_asserted_uuid_without_session_is_rejected(self) -> None:
         response = self.client.get(
