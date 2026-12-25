@@ -134,6 +134,13 @@ class RegionBinding(Base):
     anchor_x: Mapped[float] = mapped_column(default=0.0)
     anchor_y: Mapped[float] = mapped_column(default=0.0)
     anchor_z: Mapped[float] = mapped_column(default=0.0)
+    placement_mode: Mapped[str] = mapped_column(String(32), default="parcel_center")
+    offset_x: Mapped[float] = mapped_column(default=0.0)
+    offset_y: Mapped[float] = mapped_column(default=0.0)
+    offset_z: Mapped[float] = mapped_column(default=0.0)
+    rotation_yaw_deg: Mapped[float] = mapped_column(default=0.0)
+    elevation_mode: Mapped[str] = mapped_column(String(32), default="parcel_ground")
+    fixed_altitude_m: Mapped[float | None] = mapped_column(nullable=True, default=None)
     hide_outside_parcel: Mapped[bool] = mapped_column(Boolean, default=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     active_rezzer_scene: Mapped[str] = mapped_column(String(128), default="")
@@ -339,4 +346,14 @@ class InRealmSLRequestNonce(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
     nonce: Mapped[str] = mapped_column(String(96))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InRealmSceneAllowedAvatar(Base):
+    """Database-backed allowlist of SL avatars authorized to use/rez scenes."""
+
+    __tablename__ = "inrealm_scene_allowed_avatars"
+
+    avatar_name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    label: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

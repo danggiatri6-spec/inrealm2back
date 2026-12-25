@@ -25,6 +25,7 @@ from ..models import (
     GatewayCredential,
     InRealmParcelAccess,
     InRealmParcelInstance,
+    InRealmSceneAllowedAvatar,
     InRealmSLInventoryItem,
     RegionBinding,
     Scene,
@@ -644,24 +645,105 @@ def _normalize_avatar_name(raw: str) -> str:
     return name
 
 
-def _allowed_scene_avatars() -> set[str]:
+def _allowed_scene_avatars(db: Session) -> set[str]:
     raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
-    return {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
+    allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
+    rows = db.query(InRealmSceneAllowedAvatar.avatar_name).all()
+    for (name,) in rows:
+        norm = _normalize_avatar_name(name)
+        if norm:
+            allowed.add(norm)
+    return allowed
 
 
-def _avatar_is_authorized_for_scenes(identity: SLIdentity) -> bool:
-    allowed = _allowed_scene_avatars()
+def _avatar_is_authorized_for_scenes(db: Session, identity: SLIdentity) -> bool:
+    allowed = _allowed_scene_avatars(db)
     if not allowed:
         return True
     return _normalize_avatar_name(identity.avatar_name) in allowed
 
 
-def _require_scene_rez_avatar(identity: SLIdentity) -> None:
-    if not _avatar_is_authorized_for_scenes(identity):
+def _require_scene_rez_avatar(db: Session, identity: SLIdentity) -> None:
+    if not _avatar_is_authorized_for_scenes(db, identity):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Avatar '{identity.avatar_name or identity.avatar_uuid}' is not authorized to use or rez scenes",
         )
+
+
+class SceneAllowedAvatarCreate(BaseModel):
+    avatar_name: str = Field(min_length=1, max_length=128)
+    label: str = Field(default="", max_length=128)
+
+
+@router.get("/owner/scene-users")
+def owner_list_scene_users(
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List database-managed and env-configured SL avatars authorized to use/rez scenes."""
+    rows = (
+        db.query(InRealmSceneAllowedAvatar)
+        .order_by(InRealmSceneAllowedAvatar.avatar_name.asc())
+        .all()
+    )
+    env_raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
+    env_avatars = sorted({_normalize_avatar_name(item) for item in env_raw.split(",") if _normalize_avatar_name(item)})
+    return {
+        "owner_id": owner_id,
+        "users": [
+            {
+                "avatar_name": r.avatar_name,
+                "label": r.label or "",
+                "source": "database",
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ],
+        "env_users": env_avatars,
+    }
+
+
+@router.post("/owner/scene-users", status_code=201)
+def owner_add_scene_user(
+    body: SceneAllowedAvatarCreate,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Add or update an SL avatar name in the database scene allowlist."""
+    norm = _normalize_avatar_name(body.avatar_name)
+    if not norm:
+        raise HTTPException(status_code=422, detail="Avatar name cannot be empty")
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        row = InRealmSceneAllowedAvatar(avatar_name=norm, label=(body.label or "").strip())
+        db.add(row)
+    else:
+        row.label = (body.label or "").strip()
+    db.commit()
+    db.refresh(row)
+    return {
+        "avatar_name": row.avatar_name,
+        "label": row.label or "",
+        "source": "database",
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.delete("/owner/scene-users/{avatar_name}", status_code=204, response_class=Response)
+def owner_delete_scene_user(
+    avatar_name: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Remove an SL avatar name from the database scene allowlist."""
+    norm = _normalize_avatar_name(avatar_name)
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scene user not found")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/scenes")
@@ -670,7 +752,7 @@ def list_rezzable_scenes(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """List scenes this avatar can rez, including any currently active parcel binding (no token input)."""
-    authorized = _avatar_is_authorized_for_scenes(identity)
+    authorized = _avatar_is_authorized_for_scenes(db, identity)
     items = []
     if authorized:
         scenes = db.query(Scene).filter(Scene.status == "published").order_by(Scene.updated_at.desc()).all()
@@ -704,7 +786,7 @@ def rez_scene_for_avatar(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
-    _require_scene_rez_avatar(identity)
+    _require_scene_rez_avatar(db, identity)
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")
