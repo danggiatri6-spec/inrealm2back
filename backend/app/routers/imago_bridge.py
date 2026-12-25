@@ -301,9 +301,23 @@ async def save_imago_scene(
             db.refresh(revision)
         except HTTPException:
             db.rollback()
+            try:
+                if transition_upload_intent(
+                    db, intent_id=intent_id, expected_state="pending", next_state="failed"
+                ):
+                    db.commit()
+            except Exception:
+                db.rollback()
             raise
         except Exception:
             db.rollback()
+            try:
+                if transition_upload_intent(
+                    db, intent_id=intent_id, expected_state="pending", next_state="failed"
+                ):
+                    db.commit()
+            except Exception:
+                db.rollback()
             raise HTTPException(status_code=503, detail="InRealm could not safely persist the Imago scene") from None
 
     return {
