@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: inrealm2-api
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    dockerCommand: sh -c "python -m alembic upgrade head && exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"
+    envVars:
+      - key: INREALM_ENV
+        value: production
+      - key: INREALM_PUBLIC_BASE_URL
+        value: https://viewer.inrealm.cc
+      - key: INREALM_VIEWER_BASE_URL
+        value: https://viewer.inrealm.cc
+      - key: INREALM_CORS_ORIGINS
+        value: https://viewer.inrealm.cc
+      - key: INREALM_STORAGE_BACKEND
+        value: s3
+      - key: INREALM_S3_PREFIX
+        value: inrealm2/assets
+      - key: INREALM_S3_REGION
+        value: auto
+      - key: INREALM_DATABASE_URL
+        sync: false
+      - key: INREALM_REDIS_URL
+        sync: false
+      - key: INREALM_S3_BUCKET
+        sync: false
+      - key: INREALM_S3_ENDPOINT_URL
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: INREALM_OWNER_API_KEY
+        generateValue: true
+      - key: INREALM_PROVISIONING_KEY
+        generateValue: true
+      - key: INREALM_VIEWER_SECRET
+        generateValue: true
+      - key: INREALM_CHECKOUT_SECRET
+        generateValue: true
