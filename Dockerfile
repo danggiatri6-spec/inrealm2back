@@ -25,12 +25,5 @@ USER inrealm
 
 EXPOSE 8000
 
-# The container listens on 0.0.0.0 *inside* its network namespace; the host-side
-# publish in docker-compose is restricted to 127.0.0.1:8000 so the reverse proxy
-# (Caddy) is the only public entry point.
-#
-# --proxy-headers makes uvicorn honour X-Forwarded-Proto / X-Forwarded-For from
-# trusted peers only. Behind Docker's bridge network the proxy connection arrives
-# from the bridge gateway, so set FORWARDED_ALLOW_IPS accordingly if client IPs
-# must be trusted (the API itself builds public URLs from INREALM_PUBLIC_BASE_URL).
+# Run migrations before starting the API process.
 CMD ["sh", "-c", "python -m alembic upgrade head && exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]
