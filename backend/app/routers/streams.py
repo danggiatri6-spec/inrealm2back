@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
@@ -16,6 +18,7 @@ from ..config import (
     STREAM_CREDENTIAL_TTL,
     STREAM_HELLO_TIMEOUT,
     STREAM_ICE_SERVERS,
+    STREAM_TURN_SHARED_SECRET,
     STREAM_MAX_WATCHERS,
     STREAM_SESSION_TTL,
     STREAM_TICKET_TTL,
@@ -62,6 +65,33 @@ def _signaling_url(session_id: str) -> str:
     else:  # pragma: no cover - config validation guarantees http(s)
         raise RuntimeError("INREALM_PUBLIC_BASE_URL must be an http(s) origin")
     return f"{ws_base}/api/v1/stream/sessions/{session_id}/signal"
+
+
+def _build_view_ice_servers(
+    servers: list[dict],
+    session_id: str,
+    credential_expires_at: datetime,
+    shared_secret: str,
+) -> list[dict]:
+    """Issue per-viewer Coturn REST credentials, expiring with the view credential."""
+    result: list[dict] = []
+    expiry = int(_aware(credential_expires_at).timestamp())
+    for source in servers:
+        server = dict(source)
+        urls = server.get("urls", [])
+        if isinstance(urls, str):
+            urls = [urls]
+        if shared_secret and any(url.startswith(("turn:", "turns:")) for url in urls):
+            username = f"{expiry}:{session_id}:{new_opaque_id('ice_', 8)}"
+            digest = hmac.new(
+                shared_secret.encode("utf-8"),
+                username.encode("utf-8"),
+                hashlib.sha1,
+            ).digest()
+            server["username"] = username
+            server["credential"] = base64.b64encode(digest).decode("ascii")
+        result.append(server)
+    return result
 
 
 async def _session_out(session: StreamSession) -> dict[str, Any]:
@@ -259,7 +289,7 @@ def redeem_view_ticket(ticket: str, db: Session = Depends(get_db)) -> StreamRede
         view_credential=raw_credential,
         credential_expires_at=credential_expires_at,
         signaling_url=_signaling_url(session.id),
-        ice_servers=list(STREAM_ICE_SERVERS),
+        ice_servers=_build_view_ice_servers(STREAM_ICE_SERVERS, session.id, credential_expires_at, STREAM_TURN_SHARED_SECRET),
         allow_control=bool(session.allow_control),
     )
 
