@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.orm import Session
 
@@ -504,13 +504,13 @@ def update_parcel_instance(
     return {"instance": _instance_out(row)}
 
 
-@router.delete("/parcels/{parcel_uuid}/instances/{instance_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/parcels/{parcel_uuid}/instances/{instance_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
 def delete_parcel_instance(
     parcel_uuid: str,
     instance_id: str,
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
-) -> None:
+) -> Response:
     parcel = _parcel_uuid(parcel_uuid)
     _require_parcel_build_access(db, parcel, identity)
     row = (
@@ -529,6 +529,7 @@ def delete_parcel_instance(
         item.deployed_count = max(0, item.deployed_count - 1)
     db.delete(row)
     db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/parcels/{parcel_uuid}/instances")
