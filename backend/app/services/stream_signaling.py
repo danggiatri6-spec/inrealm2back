@@ -19,9 +19,9 @@ Lifecycle rules:
   session/credential state from the database while holding it (see the router).
   ``revoke-viewers`` and ``close`` also take that lock, so a connection can not
   slip in between a revocation and the disconnect sweep.
-* Watchers must send application ``ping`` frames (or any signaling frame) at
-  least once per ``WATCHER_IDLE_SECONDS``. Idle watcher sockets are closed and
-  their slot is released; the publisher receives ``watcher_left``.
+* Publishers and watchers must send application ``ping`` frames (or any
+  signaling frame) at least once per ``WATCHER_IDLE_SECONDS``. Idle sockets
+  are closed; stale publishers are unregistered and notify attached watchers.
 """
 from __future__ import annotations
 
