@@ -12,7 +12,7 @@ from app.routers.streams import _build_view_ice_servers
 
 class ProductionTurnValidationTests(unittest.TestCase):
     def test_stun_only_is_rejected(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "authenticated TURN/TURNS"):
+        with self.assertRaisesRegex(RuntimeError, "TURN/TURNS URL"):
             _validate_production_turn([{"urls": ["stun:stun.example.net:3478"]}])
 
     def test_turn_url_is_accepted_without_static_credentials(self) -> None:
