@@ -352,6 +352,22 @@ class InRealmSceneAllowedAvatar(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class RegionOwnerGrant(Base):
+    """Trusted grant of region-level scene/build management to one SL avatar."""
+
+    __tablename__ = "inrealm_region_owner_grants"
+    __table_args__ = (UniqueConstraint("avatar_uuid", "region_name", "region_corner", name="uq_inrealm_region_owner_scope"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    region_name: Mapped[str] = mapped_column(String(128), index=True)
+    region_corner: Mapped[str] = mapped_column(String(128), default="")
+    granted_by_owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ViewerSession(Base):
     """A server-issued viewer session bound to exactly one SL avatar.
 
