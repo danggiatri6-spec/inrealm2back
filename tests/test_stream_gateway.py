@@ -577,6 +577,28 @@ class StreamGatewayTestCase(unittest.TestCase):
                 self.assertEqual(watcher2.receive_json()["type"], "hello_ok")
                 self.assertEqual(publisher.receive_json()["type"], "watcher_joined")
 
+    def test_idle_publisher_times_out_and_notifies_watchers(self) -> None:
+        data, watch = self._session_and_watch(max_watchers=1)
+        url = f"/api/v1/stream/sessions/{data['id']}/signal"
+        with patch("backend.app.routers.streams.sig.WATCHER_IDLE_SECONDS", 0.25):
+            with self.client.websocket_connect(url) as publisher:
+                publisher.send_json(_hello("publisher", data["publisher_token"]))
+                self.assertEqual(publisher.receive_json()["type"], "hello_ok")
+                with self.client.websocket_connect(url) as watcher:
+                    watcher.send_json(_hello("watcher", watch["view_credential"]))
+                    self.assertEqual(watcher.receive_json()["type"], "hello_ok")
+                    self.assertEqual(publisher.receive_json()["type"], "watcher_joined")
+
+                    error = publisher.receive_json()
+                    self.assertEqual(error["type"], "error")
+                    self.assertEqual(error["payload"]["code"], "heartbeat_timeout")
+                    self.assertEqual(self._expect_closed(publisher), sig.CLOSE_HEARTBEAT_TIMEOUT)
+
+                    publisher_left = watcher.receive_json()
+                    self.assertEqual(publisher_left["type"], "publisher_left")
+
+                self.assertFalse(signaling_hub.publisher_connected(data["id"]))
+
     def test_revoke_serializes_with_inflight_watcher_registration(self) -> None:
         data, watch = self._session_and_watch(max_watchers=1)
         url = f"/api/v1/stream/sessions/{data['id']}/signal"
