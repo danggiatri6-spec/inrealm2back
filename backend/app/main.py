@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, streams
+from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, streams, viewer_sessions
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -51,11 +51,11 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-Provisioning-Key",
                 "description": "Privileged provisioning credential; server-side use only.",
             },
-            "SLViewerIdentity": {
-                "type": "apiKey",
-                "in": "header",
-                "name": "X-InRealm-SL-Avatar-UUID",
-                "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",
+            "ViewerSession": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "opaque",
+                "description": "Per-session opaque viewer token minted by server-side provisioning for one attested SL avatar.",
             },
             "StreamPublisherToken": {
                 "type": "apiKey",
@@ -87,7 +87,7 @@ def _openapi_with_auth_schemes() -> dict:
             elif path.startswith("/api/v1/sl/"):
                 security = [{"GatewayToken": []}]
             elif path.startswith("/api/v1/inrealm/") and path != "/api/v1/inrealm/guest-orders":
-                security = [{"SLViewerIdentity": []}]
+                security = [{"ViewerSession": []}]
             elif (
                 path.startswith("/api/v1/scenes")
                 or path.startswith("/api/v1/gateways")
@@ -112,11 +112,7 @@ def _openapi_with_auth_schemes() -> dict:
                             "x-inrealm-provisioning-key",
                             "x-inrealm-gateway",
                             "x-inrealm-stream-publisher",
-                            "x-inrealm-sl-avatar-uuid",
-                            "x-inrealm-sl-username",
-                            "x-inrealm-sl-timestamp",
-                            "x-inrealm-sl-signature",
-                            "x-inrealm-sl-nonce",
+                            "x-inrealm-viewer-session",
                         }
                     )
                 ]
@@ -268,11 +264,7 @@ app.add_middleware(
         "X-InRealm-Gateway",
         "X-InRealm-Stream-Publisher",
         "X-InRealm-Provisioning-Key",
-        "X-InRealm-SL-Avatar-UUID",
-        "X-InRealm-SL-Username",
-        "X-InRealm-SL-Timestamp",
-        "X-InRealm-SL-Signature",
-        "X-InRealm-SL-Nonce",
+        "X-InRealm-Viewer-Session",
     ],
 )
 
@@ -285,6 +277,7 @@ app.include_router(preview.router)
 app.include_router(packs.router)
 app.include_router(deployments.router)
 app.include_router(streams.router)
+app.include_router(viewer_sessions.router)
 
 
 
