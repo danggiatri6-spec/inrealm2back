@@ -16,10 +16,6 @@ if APP_ENV not in {"development", "test", "production"}:
     raise RuntimeError(
         "INREALM_ENV must be one of: development, test, production"
     )
-OWNER_API_KEY = os.getenv("INREALM_OWNER_API_KEY")
-if APP_ENV != "production" and not OWNER_API_KEY:
-    OWNER_API_KEY = "dev-owner-key-change-me"
-
 INREALM_VIEWER_SECRET = os.getenv("INREALM_VIEWER_SECRET")
 INREALM_CHECKOUT_SECRET = os.getenv("INREALM_CHECKOUT_SECRET")
 if APP_ENV == "production" and not INREALM_VIEWER_SECRET:

@@ -3,10 +3,17 @@
 
 Usage (from repo root, with server already running or against the same DB):
   python scripts/seed_demo.py
+
+Owner authentication is provisioned for real: the script uses the admin
+provisioning key (INREALM_PROVISIONING_KEY, or the dev_provisioning_key file
+written by scripts/run_local.sh) to create an owner credential through
+POST /api/v1/admin/owners and then authenticates with the returned per-owner
+API key. No shared development key exists in the backend.
 """
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -16,9 +23,37 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-BASE = "http://127.0.0.1:8000"
-API_KEY = "dev-owner-key-change-me"
-HEADERS = {"X-API-Key": API_KEY}
+BASE = os.getenv("INREALM_PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+DATA_DIR = Path(os.getenv("INREALM_DATA_DIR", ROOT / "data"))
+OWNER_ID = os.getenv("INREALM_DEMO_OWNER_ID", "local-demo-owner")
+HEADERS: dict[str, str] = {}
+
+
+def _provisioning_key() -> str:
+    key = os.getenv("INREALM_PROVISIONING_KEY", "").strip()
+    if key:
+        return key
+    key_file = DATA_DIR / "dev_provisioning_key"
+    if key_file.is_file():
+        return key_file.read_text(encoding="utf-8").strip()
+    raise SystemExit(
+        "INREALM_PROVISIONING_KEY is required (start the server with scripts/run_local.sh, "
+        "or export the provisioning key created for your data dir)."
+    )
+
+
+def provision_owner_headers() -> dict[str, str]:
+    """Create a real per-owner credential via the admin API and return auth headers."""
+    resp = httpx.post(
+        BASE + "/api/v1/admin/owners",
+        headers={"X-InRealm-Provisioning-Key": _provisioning_key()},
+        json={"owner_id": OWNER_ID, "label": "seed_demo local"},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    api_key = resp.json()["api_key"]
+    print("owner credential issued for", OWNER_ID)
+    return {"X-API-Key": api_key}
 
 
 def minimal_png_2x1() -> bytes:
@@ -49,11 +84,12 @@ def minimal_glb() -> bytes:
 
 
 def main() -> None:
-    client = httpx.Client(base_url=BASE, headers=HEADERS, timeout=30.0)
-
-    health = client.get("/api/health")
+    health = httpx.get(BASE + "/api/health", timeout=30.0)
     health.raise_for_status()
     print("health:", health.json())
+
+    HEADERS.update(provision_owner_headers())
+    client = httpx.Client(base_url=BASE, headers=HEADERS, timeout=30.0)
 
     # Create scene
     r = client.post("/api/v1/scenes", json={"title": "Demo Ocean Retreat", "description": "Local demo scene", "visibility": "unlisted"})
@@ -108,9 +144,12 @@ def main() -> None:
     r.raise_for_status()
     print("revision:", r.json()["revision_number"])
 
-    # Publish
-    r = client.patch(f"/api/v1/scenes/{scene_id}", json={"status": "published"})
+    # Publish (explicit action route; real PATCH is only used for metadata).
+    r = client.post(f"/api/v1/scenes/{scene_id}/publish", json={})
     r.raise_for_status()
+    r = client.get(f"/api/v1/scenes/{scene_id}")
+    r.raise_for_status()
+    assert r.json()["status"] == "published", r.json()
     print("published")
 
     # Gateway + binding

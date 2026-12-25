@@ -12,15 +12,23 @@ if str(ROOT) not in sys.path:
 def test_rezzer_preset_bidirectional_sync(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'rz.db'}")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
-    monkeypatch.setenv("OWNER_API_KEY", "local-dev-key")
-
     from fastapi.testclient import TestClient
     from backend.app.main import app
     from backend.app.database import Base, engine
+    import backend.app.routers.owners as owners_router
+
+    provisioning_key = "test-provisioning-key-" + "r" * 32
+    monkeypatch.setattr(owners_router, "PROVISIONING_KEY", provisioning_key)
 
     Base.metadata.create_all(bind=engine)
     client = TestClient(app)
-    h_owner = {"X-API-Key": "local-dev-key"}
+    issued = client.post(
+        "/api/v1/admin/owners",
+        headers={"X-InRealm-Provisioning-Key": provisioning_key},
+        json={"owner_id": "rezzer-owner", "label": "rezzer sync test"},
+    )
+    assert issued.status_code == 201, issued.text
+    h_owner = {"X-API-Key": issued.json()["api_key"]}
 
     # Create two InRealm scenes
     s1 = client.post("/api/v1/scenes", json={"title": "Island Day"}, headers=h_owner).json()

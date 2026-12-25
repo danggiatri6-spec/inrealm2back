@@ -16,17 +16,28 @@ if str(ROOT) not in sys.path:
 def test_gateway_heartbeat_and_status(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'hb.db'}")
     monkeypatch.setenv("STORAGE_DIR", str(tmp_path / "storage"))
-    monkeypatch.setenv("OWNER_API_KEYS", "owner-a:key-a,owner-b:key-b")
-
     # Reload modules cleanly if needed or import app
     from backend.app.main import app
     from backend.app.database import Base, engine
+    import backend.app.routers.owners as owners_router
+
+    provisioning_key = "test-provisioning-key-" + "h" * 32
+    monkeypatch.setattr(owners_router, "PROVISIONING_KEY", provisioning_key)
 
     Base.metadata.create_all(bind=engine)
     client = TestClient(app)
 
-    headers_a = {"X-Owner-Api-Key": "key-a"}
-    headers_b = {"X-Owner-Api-Key": "key-b"}
+    def issue_owner(owner_id: str) -> dict[str, str]:
+        issued = client.post(
+            "/api/v1/admin/owners",
+            headers={"X-InRealm-Provisioning-Key": provisioning_key},
+            json={"owner_id": owner_id, "label": "heartbeat test"},
+        )
+        assert issued.status_code == 201, issued.text
+        return {"X-API-Key": issued.json()["api_key"]}
+
+    headers_a = issue_owner("hb-owner-a")
+    headers_b = issue_owner("hb-owner-b")
 
     # 1. Create gateway for owner-a
     gw_res = client.post("/api/v1/gateways", json={"label": "viewer-01"}, headers=headers_a)
@@ -43,7 +54,7 @@ def test_gateway_heartbeat_and_status(tmp_path, monkeypatch):
     sl_res = client.get(
         "/api/v1/sl/region-scenes",
         params={"region_name": "Sandbox Goguen", "region_corner": "<256, 256, 0>"},
-        headers={"Authorization": f"Bearer {gw['token']}"},
+        headers={"X-InRealm-Gateway": gw["token"]},
     )
     assert sl_res.status_code == 200
 

@@ -14,7 +14,7 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
-from .config import APP_ENV, INREALM_VIEWER_SECRET, OWNER_API_KEY
+from .config import INREALM_VIEWER_SECRET
 from .database import get_db
 from .models import GatewayCredential, OwnerCredential, InRealmSLRequestNonce
 
@@ -37,7 +37,13 @@ def require_owner(
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     db: Session = Depends(get_db),
 ) -> str:
-    """Resolve a per-owner credential; the raw token is never stored in the database."""
+    """Resolve a per-owner credential; the raw token is never stored in the database.
+
+    Only owner credentials provisioned through the admin API (stored as SHA-256
+    hashes in ``owner_credentials``) are accepted. There is no shared/static
+    development key and no environment-variable fallback: when no credential is
+    presented or it is unknown/revoked, the request is rejected with 401.
+    """
     token = None
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
@@ -46,10 +52,6 @@ def require_owner(
 
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing owner credentials")
-
-    # Compatibility only for local development; production never accepts a shared static key.
-    if APP_ENV != "production" and OWNER_API_KEY and hmac.compare_digest(token, OWNER_API_KEY):
-        return "local-owner"
 
     credential = (
         db.query(OwnerCredential)
