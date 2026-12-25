@@ -499,17 +499,18 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
     # 2. Relay loop.
     try:
         while True:
-            if conn.role == "watcher":
-                # Watchers must send ping (or other) frames within the idle
-                # window; dead mobile sockets are dropped and free their slot.
-                try:
-                    message = await asyncio.wait_for(websocket.receive(), timeout=sig.WATCHER_IDLE_SECONDS)
-                except asyncio.TimeoutError:
-                    await conn.send("error", {"code": "heartbeat_timeout", "message": "Heartbeat timeout"})
-                    await conn.close(sig.CLOSE_HEARTBEAT_TIMEOUT, "heartbeat_timeout")
-                    break
-            else:
-                message = await websocket.receive()
+            # Both publisher and watcher connections must send application
+            # heartbeats (or other signaling frames) within the idle window.
+            # Without this timeout a dead publisher can remain registered
+            # indefinitely and leave watchers attached to a stale session.
+            try:
+                message = await asyncio.wait_for(
+                    websocket.receive(), timeout=sig.WATCHER_IDLE_SECONDS
+                )
+            except asyncio.TimeoutError:
+                await conn.send("error", {"code": "heartbeat_timeout", "message": "Heartbeat timeout"})
+                await conn.close(sig.CLOSE_HEARTBEAT_TIMEOUT, "heartbeat_timeout")
+                break
             if message.get("type") == "websocket.disconnect":
                 break
             raw = message.get("text")
