@@ -40,6 +40,10 @@ Request:
 
 Response includes a short-lived `token`, `tokenType: "Bearer"`, role, and the resolved source owner. Creator ownership is checked server-side before a token is issued.
 
+### InRealm scene list
+
+`POST /api/inrealm/scene-list-token` on the Imago API issues a one-use `scene:read` token. Creators can list their own imported scenes; Admins (including super-admin) can list all Imago-owned scenes. The InRealm Owner Console uses that token with `GET /api/v1/integrations/imago/scenes`.
+
 ### InRealm scene save
 
 `POST /api/v1/integrations/imago/scenes` (multipart form)
