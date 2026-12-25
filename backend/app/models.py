@@ -337,6 +337,21 @@ class InRealmParcelAccess(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class InRealmSceneAllowedAvatar(Base):
+    """Database-backed allowlist and L$/week billing state for SL scene users."""
+
+    __tablename__ = "inrealm_scene_allowed_avatars"
+
+    avatar_name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    label: Mapped[str] = mapped_column(String(128), default="")
+    price_linden_per_week_scene: Mapped[int] = mapped_column(Integer, default=65)
+    max_concurrent_scenes: Mapped[int] = mapped_column(Integer, default=1)
+    paid_balance_linden: Mapped[int] = mapped_column(Integer, default=0)
+    auto_bill_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ViewerSession(Base):
     """A server-issued viewer session bound to exactly one SL avatar.
 
