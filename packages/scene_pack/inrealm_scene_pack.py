@@ -232,7 +232,12 @@ def _manifest_bytes(manifest: dict[str, Any]) -> bytes:
 
 def export_pack(manifest: dict[str, Any], asset_root: str | Path, output_path: str | Path) -> Path:
     """Write a self-contained .inrealm ZIP. Only referenced assets are exported."""
-    refs = validate_manifest(manifest)
+    if manifest.get("formatVersion") == 2:
+        refs = validate_v2_scene_manifest(manifest)
+        manifest_name = V2_MANIFEST_NAME
+    else:
+        refs = validate_manifest(manifest)
+        manifest_name = MANIFEST_NAME
     root = Path(asset_root).resolve()
     output = Path(output_path)
     payloads: dict[str, bytes] = {}
@@ -253,7 +258,7 @@ def export_pack(manifest: dict[str, Any], asset_root: str | Path, output_path: s
         raise ScenePackError("pack exceeds total uncompressed size limit")
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        archive.writestr(MANIFEST_NAME, manifest_data)
+        archive.writestr(manifest_name, manifest_data)
         for name, data in payloads.items():
             archive.writestr(name, data)
     return output
@@ -302,24 +307,31 @@ def import_pack(pack_path: str | Path, destination: str | Path) -> dict[str, Any
                 raise ScenePackError(f"invalid compressed size: {name}")
             if info.compress_size and info.file_size / info.compress_size > MAX_COMPRESSION_RATIO:
                 raise ScenePackError(f"compression ratio exceeds limit: {name}")
-        if MANIFEST_NAME not in names:
-            raise ScenePackError("archive is missing manifest.json")
-        if archive.getinfo(MANIFEST_NAME).file_size > MAX_MANIFEST_BYTES:
+        manifest_candidates = [name for name in (MANIFEST_NAME, V2_MANIFEST_NAME) if name in names]
+        if len(manifest_candidates) != 1:
+            raise ScenePackError("archive must contain exactly one manifest.json (v1) or scene.json (v2)")
+        manifest_name = manifest_candidates[0]
+        if archive.getinfo(manifest_name).file_size > MAX_MANIFEST_BYTES:
             raise ScenePackError("manifest exceeds size limit")
         try:
-            manifest = json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
+            manifest = json.loads(archive.read(manifest_name).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ScenePackError("manifest.json is not valid UTF-8 JSON") from exc
-        refs = validate_manifest(manifest)
+            raise ScenePackError(f"{manifest_name} is not valid UTF-8 JSON") from exc
+        if manifest.get("formatVersion") == 2 and manifest_name == V2_MANIFEST_NAME:
+            refs = validate_v2_scene_manifest(manifest)
+        elif manifest.get("formatVersion") == 1 and manifest_name == MANIFEST_NAME:
+            refs = validate_manifest(manifest)
+        else:
+            raise ScenePackError("manifest filename does not match the declared Scene Pack version")
         if not refs.issubset(names):
             missing = sorted(refs - names)
             raise ScenePackError(f"manifest references missing assets: {', '.join(missing)}")
-        allowed_names = refs | {MANIFEST_NAME}
+        allowed_names = refs | {manifest_name}
         unexpected = names - allowed_names
         if unexpected:
             raise ScenePackError(f"archive contains unreferenced files: {', '.join(sorted(unexpected))}")
         for directory in directory_names:
-            if not any(name.startswith(directory + "/") for name in allowed_names if name != MANIFEST_NAME):
+            if not any(name.startswith(directory + "/") for name in allowed_names if name != manifest_name):
                 raise ScenePackError(f"archive contains an unused directory: {directory}")
         payloads: dict[str, bytes] = {}
         for name in sorted(refs):
@@ -334,7 +346,7 @@ def import_pack(pack_path: str | Path, destination: str | Path) -> dict[str, Any
             target = destination / Path(*PurePosixPath(name).parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        (destination / MANIFEST_NAME).write_bytes(_manifest_bytes(manifest))
+        (destination / manifest_name).write_bytes(_manifest_bytes(manifest))
     return manifest
 
 
