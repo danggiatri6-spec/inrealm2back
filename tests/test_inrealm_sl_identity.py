@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app import security
 from backend.app.database import Base, get_db
 from backend.app.main import app
-from backend.app.models import InRealmParcelAccess, ViewerSession
+from backend.app.models import InRealmParcelAccess, RegionOwnerGrant, ViewerSession
 from backend.app.routers import owners
 from backend.app.security import hash_token, require_sl_avatar
 
@@ -155,6 +155,38 @@ class TestViewerSessionIdentity(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {"items": []})
+
+    def test_region_owner_grant_is_provisioned_only_by_platform_key_and_revocable(self) -> None:
+        headers = {"X-InRealm-Provisioning-Key": PROVISIONING_KEY}
+        body = {
+            "avatar_uuid": AVATAR_B.upper(),
+            "region_name": "Welcome Region",
+            "region_corner": "<0, 0, 0>",
+        }
+        denied = self.client.post("/api/v1/admin/owners/region-owner-grants", json=body)
+        self.assertEqual(denied.status_code, 401)
+        created = self.client.post(
+            "/api/v1/admin/owners/region-owner-grants",
+            json=body,
+            headers=headers,
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        result = created.json()
+        self.assertEqual(result["avatarUuid"], AVATAR_B)
+        self.assertTrue(result["enabled"])
+        with self.Session() as db:
+            grant = db.query(RegionOwnerGrant).filter(RegionOwnerGrant.id == result["grantId"]).one()
+            self.assertEqual(grant.region_name, "Welcome Region")
+            self.assertEqual(grant.region_corner, "<0, 0, 0>")
+        revoked = self.client.delete(
+            f"/api/v1/admin/owners/region-owner-grants/{result['grantId']}",
+            headers=headers,
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        with self.Session() as db:
+            grant = db.query(RegionOwnerGrant).filter(RegionOwnerGrant.id == result["grantId"]).one()
+            self.assertFalse(grant.enabled)
+            self.assertIsNotNone(grant.revoked_at)
 
     def test_parcel_build_permission_endpoint_uses_session_identity(self) -> None:
         created = self._mint(avatar_uuid=AVATAR_A)
