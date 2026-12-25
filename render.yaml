@@ -16,7 +16,9 @@ services:
       - key: INREALM_VIEWER_BASE_URL
         value: https://viewer.inrealm.cc
       - key: INREALM_CORS_ORIGINS
-        value: https://viewer.inrealm.cc,https://inrealm.cc
+        value: https://viewer.inrealm.cc,https://inrealm.cc,https://inrealm2-web.onrender.com
+      - key: INREALM_ASSET_ALLOWED_HOSTS
+        value: viewer.inrealm.cc,inrealm2-web.onrender.com,inrealm2-api.onrender.com
       - key: INREALM_STORAGE_BACKEND
         value: s3
       - key: INREALM_S3_PREFIX
