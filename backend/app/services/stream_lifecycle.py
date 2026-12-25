@@ -15,11 +15,6 @@ from .stream_signaling import signaling_hub
 logger = logging.getLogger(__name__)
 
 
-def _aware(value: datetime) -> datetime:
-    """SQLite may return naive datetimes for timezone-aware columns."""
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-
-
 async def expire_stream_sessions_once(
     *,
     now: datetime | None = None,
