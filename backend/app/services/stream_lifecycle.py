@@ -6,6 +6,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy import update
+
 from .. import database
 from ..models import StreamSession
 from .stream_signaling import signaling_hub
@@ -30,7 +32,10 @@ async def expire_stream_sessions_once(
     try:
         candidates = (
             db.query(StreamSession.id)
-            .filter(StreamSession.status != "ended")
+            .filter(
+                StreamSession.status != "ended",
+                StreamSession.expires_at <= now,
+            )
             .all()
         )
         session_ids = [row[0] for row in candidates]
@@ -42,20 +47,25 @@ async def expire_stream_sessions_once(
         async with target.session_lock(session_id):
             db = database.SessionLocal()
             try:
-                session = db.get(StreamSession, session_id)
-                if (
-                    session is None
-                    or session.status == "ended"
-                    or _aware(session.expires_at) > now
-                ):
-                    continue
-                session.status = "ended"
-                session.ended_at = now
+                # The conditional UPDATE makes expiry idempotent across workers:
+                # only the worker that changes the row broadcasts session_ended.
+                result = db.execute(
+                    update(StreamSession)
+                    .where(
+                        StreamSession.id == session_id,
+                        StreamSession.status != "ended",
+                        StreamSession.expires_at <= now,
+                    )
+                    .values(status="ended", ended_at=now)
+                    .execution_options(synchronize_session=False)
+                )
                 db.commit()
-                expired += 1
+                changed = result.rowcount == 1
             finally:
                 db.close()
-            await target.end_session(session_id, reason="expired")
+            if changed:
+                expired += 1
+                await target.end_session(session_id, reason="expired")
     return expired
 
 
