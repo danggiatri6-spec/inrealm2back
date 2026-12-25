@@ -419,23 +419,18 @@ class RedisSignalingBus:
         wkey, ikey, _ = self._keys(session_id)
         now_ms = int(time.time() * 1000)
         ttl_ms = max(1000, int(WATCHER_IDLE_SECONDS * 1000 * 2))
-        if self._lua_supported:
-            try:
-                joined = await self.client.eval(
-                    _WATCHER_JOIN_SCRIPT, 2, wkey, ikey,
-                    now_ms, max_watchers, int(expires_at_ms), watcher_id, instance_id, ttl_ms,
-                )
-                return bool(int(joined))
-            except Exception:
-                self._lua_supported = False
-        await self.client.zremrangebyscore(wkey, "-inf", now_ms)
-        if int(await self.client.zcard(wkey)) >= max_watchers:
-            return False
-        await self.client.zadd(wkey, {watcher_id: expires_at_ms})
-        await self.client.hset(ikey, watcher_id, instance_id)
-        await self.client.pexpire(wkey, ttl_ms)
-        await self.client.pexpire(ikey, ttl_ms)
-        return True
+        # Capacity enforcement must be atomic across API workers. Never fall
+        # back to separate ZCARD/ZADD commands: concurrent workers could each
+        # observe a free slot and exceed max_watchers. If Redis cannot execute
+        # the Lua transaction, fail closed and reject the handshake upstream.
+        try:
+            joined = await self.client.eval(
+                _WATCHER_JOIN_SCRIPT, 2, wkey, ikey,
+                now_ms, max_watchers, int(expires_at_ms), watcher_id, instance_id, ttl_ms,
+            )
+        except Exception as exc:
+            raise RuntimeError("Atomic Redis watcher admission is unavailable") from exc
+        return bool(int(joined))
 
     async def watcher_touch(self, session_id: str, watcher_id: str, expires_at_ms: float) -> None:
         wkey, ikey, _ = self._keys(session_id)
