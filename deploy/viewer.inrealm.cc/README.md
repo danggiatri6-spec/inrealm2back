@@ -70,6 +70,15 @@ openssl rand -hex 32
 - `INREALM_REDIS_URL`（托管 Redis，`rediss://`）
 - `INREALM_STORAGE_BACKEND=s3` + `INREALM_S3_BUCKET` + `INREALM_S3_REGION` + `INREALM_S3_ENDPOINT_URL`（Cloudflare R2 示例：`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`）+ `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`
 - `INREALM_OWNER_API_KEY` 与 `INREALM_PROVISIONING_KEY`
+- `INREALM_STREAM_ICE_SERVERS`：必须至少配置一个可公网访问的 TURN/TURNS URL。仅配置 STUN 不足以支持运营商级 NAT 下的手机连接。JSON 示例见同目录 `.env.production.example`。
+- `INREALM_STREAM_TURN_SHARED_SECRET`：至少 32 字符，必须与 Coturn 的 `static-auth-secret` 完全一致。后端会为每张观看凭证生成独立、随观看凭证过期的 TURN REST username/password，不会把长期共享密钥发送给手机。
+
+**TURN 上线要求：**
+
+- TURN 主机必须有公网可达的 UDP relay 端口范围，并按服务商/防火墙规则开放；建议同时配置 TCP/TLS 监听以覆盖受限网络。
+- TURN URI 中的主机名必须与证书匹配（使用 `turns:` 时），证书链必须受手机系统信任。
+- 使用 Coturn REST API（`use-auth-secret` + `static-auth-secret`）启用短期凭据；`.env` 中的共享密钥只保存在后端，不要复用 Cloud、Redis、数据库或服务器管理密码。建议设置合理的 TURN 用户配额、带宽限制和凭据有效期。
+- 后端启动时会拒绝 STUN-only、缺少 TURN 共享密钥或密钥长度不足的生产配置。此项只验证配置结构，不代表公网 TURN 已连通；上线验收仍须从手机蜂窝网络完成 ICE relay 测试。
 
 ---
 

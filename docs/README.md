@@ -11,6 +11,7 @@ This repository owns the Cloud backend implementation and operational documentat
 | API / Viewer contributors | [Shared data contract](contracts/shared-data-contract-v1.md) | Shared Scene, manifest, identity, visibility and compatibility rules |
 | Asset pipeline | [Scene asset delivery contract](contracts/scene-asset-panorama-delivery-v1.md) | Immutable revisions, asset identity and scoped delivery |
 | SL integration | [Region presence API](integrations/sl-region-presence-api-v1.md) | Gateway authentication and SL presence handoff |
+| SL deployment Agent | [Deployment Agent protocol](contracts/deployment-agent-protocol.md) | Gateway authentication, one-time claim tokens, progress reporting and current recovery limits |
 | Operators | [Migration and deployment](operations/migration-and-deployment.md) | Production configuration, schema migration and acceptance boundary |
 | Storage operators | [Durable upload and blob collector design](operations/durable-upload-intents-and-blob-collector-design.md) | Crash-safe upload intent state machine and report-only orphan review |
 | Storage operators | [Content-addressed blob recovery](operations/content-addressed-blob-orphan-recovery.md) | Blob audit and recovery rules |

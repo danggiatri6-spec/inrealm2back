@@ -7,8 +7,9 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from backend.app.models import InRealmParcelAccess
-from backend.app.routers.inrealm import _require_parcel_build_access
+from backend.app.models import InRealmParcelAccess, RegionBinding, RegionOwnerGrant
+from backend.app.routers.inrealm import _require_parcel_build_access, get_parcel_build_permission, region_owner_set_parcel_access
+from backend.app.routers.inrealm import ParcelAccessUpdate
 from backend.app.security import SLIdentity
 
 
@@ -21,10 +22,16 @@ PARCEL = "0524ce55-3a9f-4c45-b506-a66166d799f8"
 class TestParcelBuildAccess(unittest.TestCase):
     def _db(self, access):
         db = Mock()
-        query = Mock()
-        query.filter.return_value = query
-        query.one_or_none.return_value = access
-        db.query.return_value = query
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = access
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = None
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db.query.side_effect = [acl_query, binding_query, grant_query]
         return db
 
     def _access(self, enabled=True):
@@ -35,6 +42,172 @@ class TestParcelBuildAccess(unittest.TestCase):
             builder_avatar_uuids_json=json.dumps([BUILDER]),
             enabled=enabled,
         )
+
+    def test_build_permission_endpoint_reports_unmanaged_parcel(self):
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(None))
+        self.assertEqual(result, {"parcelUuid": PARCEL, "managed": False, "canBuild": False, "role": "player", "scope": "none"})
+
+    def test_active_scene_binding_without_acl_is_managed_and_denied(self):
+        db = Mock()
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = None
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db.query.side_effect = [acl_query, binding_query, grant_query]
+
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), db)
+        self.assertTrue(result["managed"])
+        self.assertFalse(result["canBuild"])
+        self.assertEqual(result["role"], "player")
+        self.assertEqual(result["scope"], "none")
+
+    def test_region_owner_can_build_in_exact_bound_region_without_parcel_acl(self):
+        db = Mock()
+        access_query = Mock()
+        access_query.filter.return_value = access_query
+        access_query.one_or_none.return_value = None
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = binding
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = RegionOwnerGrant(
+            id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        db.query.side_effect = [access_query, binding_query, grant_query]
+
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "region-owner"), db)
+        self.assertTrue(result["managed"])
+        self.assertTrue(result["canBuild"])
+        self.assertEqual(result["role"], "region_owner")
+        self.assertEqual(result["scope"], "region")
+
+    def test_region_owner_grant_is_enforced_on_mutating_build_acl_helper(self):
+        db = Mock()
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = None
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = RegionOwnerGrant(
+            id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        db.query.side_effect = [acl_query, binding_query, grant_query]
+        self.assertIsNone(_require_parcel_build_access(db, PARCEL, SLIdentity(STRANGER, "region-owner")))
+
+    def test_region_owner_can_manage_parcel_acl_only_with_exact_region_grant(self):
+        db = Mock()
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = RegionOwnerGrant(
+            id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = None
+        db.query.side_effect = [binding_query, grant_query, acl_query]
+
+        result = region_owner_set_parcel_access(
+            PARCEL,
+            ParcelAccessUpdate(parcel_owner_avatar_uuid=OWNER, builder_avatar_uuids=[BUILDER]),
+            SLIdentity(STRANGER, "region-owner"),
+            db,
+        )
+        self.assertEqual(result["parcelOwnerAvatarUuid"], OWNER)
+        self.assertEqual(result["builderAvatarUuids"], [BUILDER])
+        self.assertEqual(result["managedBy"], "region_owner")
+        db.add.assert_called_once()
+        db.commit.assert_called_once()
+
+    def test_non_region_owner_cannot_manage_parcel_acl(self):
+        db = Mock()
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db.query.side_effect = [binding_query, grant_query]
+        with self.assertRaises(HTTPException) as caught:
+            region_owner_set_parcel_access(
+                PARCEL,
+                ParcelAccessUpdate(parcel_owner_avatar_uuid=OWNER),
+                SLIdentity(STRANGER, "player"),
+                db,
+            )
+        self.assertEqual(caught.exception.status_code, 403)
+        db.commit.assert_not_called()
+
+    def test_region_owner_grant_does_not_apply_to_other_region_corner(self):
+        db = Mock()
+        access_query = Mock()
+        access_query.filter.return_value = access_query
+        access_query.one_or_none.return_value = None
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<256, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db.query.side_effect = [access_query, binding_query, grant_query]
+
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "player"), db)
+        self.assertFalse(result["canBuild"])
+        self.assertEqual(result["role"], "player")
+
+    def test_build_permission_endpoint_grants_owner_and_builder(self):
+        owner = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access()))
+        builder = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(self._access()))
+        self.assertTrue(owner["managed"])
+        self.assertTrue(owner["canBuild"])
+        self.assertTrue(builder["canBuild"])
+
+    def test_build_permission_endpoint_denies_stranger_and_disabled_acl(self):
+        stranger = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(self._access()))
+        disabled = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access(enabled=False)))
+        self.assertTrue(stranger["managed"])
+        self.assertFalse(stranger["canBuild"])
+        self.assertTrue(disabled["managed"])
+        self.assertFalse(disabled["canBuild"])
 
     def test_missing_acl_denies_by_default(self):
         with self.assertRaises(HTTPException) as caught:

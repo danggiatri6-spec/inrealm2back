@@ -1,6 +1,7 @@
 """Runtime configuration for InRealm2 Cloud."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -19,12 +20,13 @@ OWNER_API_KEY = os.getenv("INREALM_OWNER_API_KEY")
 if APP_ENV != "production" and not OWNER_API_KEY:
     OWNER_API_KEY = "dev-owner-key-change-me"
 
-INREALM_VIEWER_SECRET = os.getenv("INREALM_VIEWER_SECRET")
 INREALM_CHECKOUT_SECRET = os.getenv("INREALM_CHECKOUT_SECRET")
-if APP_ENV == "production" and not INREALM_VIEWER_SECRET:
-    raise RuntimeError("INREALM_VIEWER_SECRET must be set in production")
-if APP_ENV == "production" and len(INREALM_VIEWER_SECRET) < 32:
-    raise RuntimeError("INREALM_VIEWER_SECRET must contain at least 32 characters")
+# Viewer identity uses opaque per-session tokens provisioned server-side.
+VIEWER_SESSION_TTL_SECONDS = int(os.getenv("INREALM_VIEWER_SESSION_TTL", str(30 * 24 * 3600)))
+VIEWER_SESSION_MIN_TTL_SECONDS = 300
+VIEWER_SESSION_MAX_TTL_SECONDS = 90 * 24 * 3600
+if not (VIEWER_SESSION_MIN_TTL_SECONDS <= VIEWER_SESSION_TTL_SECONDS <= VIEWER_SESSION_MAX_TTL_SECONDS):
+    raise RuntimeError("INREALM_VIEWER_SESSION_TTL must be between 300 and 7776000 seconds")
 if APP_ENV == "production" and not INREALM_CHECKOUT_SECRET:
     raise RuntimeError("INREALM_CHECKOUT_SECRET must be set in production")
 if APP_ENV == "production" and len(INREALM_CHECKOUT_SECRET) < 32:
@@ -155,3 +157,81 @@ if APP_ENV == "production":
 
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+# Mobile WebRTC stream gateway. Production must supply TURN/STUN so phones
+# behind carrier NAT can establish media paths reliably.
+STREAM_TICKET_TTL = int(os.getenv("INREALM_STREAM_TICKET_TTL", "120"))
+STREAM_CREDENTIAL_TTL = int(os.getenv("INREALM_STREAM_CREDENTIAL_TTL", "900"))
+STREAM_SESSION_TTL = int(os.getenv("INREALM_STREAM_SESSION_TTL", "43200"))
+STREAM_MAX_WATCHERS = int(os.getenv("INREALM_STREAM_MAX_WATCHERS", "1"))
+STREAM_HELLO_TIMEOUT = float(os.getenv("INREALM_STREAM_HELLO_TIMEOUT", "5"))
+STREAM_HEARTBEAT_SECONDS = float(os.getenv("INREALM_STREAM_HEARTBEAT_SECONDS", "20"))
+STREAM_WATCHER_IDLE_SECONDS = float(os.getenv("INREALM_STREAM_WATCHER_IDLE_SECONDS", str(STREAM_HEARTBEAT_SECONDS * 3)))
+STREAM_CONTROL_MAX_PER_SEC = float(os.getenv("INREALM_STREAM_CONTROL_MAX_PER_SEC", "30"))
+STREAM_CONTROL_BURST = int(os.getenv("INREALM_STREAM_CONTROL_BURST", "60"))
+if STREAM_TICKET_TTL <= 0 or STREAM_CREDENTIAL_TTL <= 0 or STREAM_SESSION_TTL <= 0:
+    raise RuntimeError("INREALM_STREAM_* TTL settings must be positive")
+if not 1 <= STREAM_MAX_WATCHERS <= 4:
+    raise RuntimeError("INREALM_STREAM_MAX_WATCHERS must be between 1 and 4")
+if STREAM_HEARTBEAT_SECONDS <= 0 or STREAM_WATCHER_IDLE_SECONDS < STREAM_HEARTBEAT_SECONDS:
+    raise RuntimeError("INREALM_STREAM_WATCHER_IDLE_SECONDS must be >= STREAM_HEARTBEAT_SECONDS > 0")
+if STREAM_CONTROL_MAX_PER_SEC <= 0 or STREAM_CONTROL_BURST < 1:
+    raise RuntimeError("INREALM_STREAM_CONTROL_MAX_PER_SEC must be > 0 and BURST >= 1")
+
+
+def _parse_stream_ice_servers(raw: str) -> list[dict]:
+    if not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must be valid JSON") from exc
+    if not isinstance(parsed, list):
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must be a JSON array")
+    servers: list[dict] = []
+    for entry in parsed:
+        if not isinstance(entry, dict) or set(entry) - {"urls", "username", "credential"}:
+            raise RuntimeError("ICE server entries must contain only urls/username/credential")
+        urls = entry.get("urls")
+        if isinstance(urls, str):
+            urls = [urls]
+        if not isinstance(urls, list) or not urls or not all(
+            isinstance(url, str) and url.startswith(("stun:", "stuns:", "turn:", "turns:"))
+            for url in urls
+        ):
+            raise RuntimeError("ICE server urls must be STUN/TURN URIs")
+        server = {"urls": urls}
+        if "username" in entry:
+            server["username"] = str(entry["username"])
+        if "credential" in entry:
+            server["credential"] = str(entry["credential"])
+        servers.append(server)
+    return servers
+
+
+def _validate_production_turn(servers: list[dict]) -> None:
+    """Require a TURN relay; production credentials are generated per viewer ticket."""
+    for server in servers:
+        urls = server.get("urls", [])
+        if isinstance(urls, str):
+            urls = [urls]
+        if any(url.startswith(("turn:", "turns:")) for url in urls):
+            return
+    raise RuntimeError(
+        "Production INREALM_STREAM_ICE_SERVERS must include at least one TURN/TURNS URL; "
+        "STUN-only is not sufficient"
+    )
+
+
+STREAM_ICE_SERVERS = _parse_stream_ice_servers(os.getenv("INREALM_STREAM_ICE_SERVERS", ""))
+STREAM_TURN_SHARED_SECRET = os.getenv("INREALM_STREAM_TURN_SHARED_SECRET", "")
+if APP_ENV == "production":
+    if not STREAM_ICE_SERVERS:
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must configure STUN/TURN in production")
+    _validate_production_turn(STREAM_ICE_SERVERS)
+    if len(STREAM_TURN_SHARED_SECRET) < 32:
+        raise RuntimeError(
+            "INREALM_STREAM_TURN_SHARED_SECRET must contain at least 32 characters "
+            "and match the TURN server static-auth-secret"
+        )

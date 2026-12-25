@@ -225,11 +225,6 @@ def list_region_scenes(
                 revision_number=scene.current_revision,
                 parcel_id=b.parcel_id,
                 anchor_position=[b.anchor_x, b.anchor_y, b.anchor_z],
-                placement_mode=b.placement_mode or "parcel_center",
-                offset=[b.offset_x or 0.0, b.offset_y or 0.0, b.offset_z or 0.0],
-                rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
-                elevation_mode=b.elevation_mode or "parcel_ground",
-                fixed_altitude_m=b.fixed_altitude_m,
                 hide_outside_parcel=b.hide_outside_parcel,
                 manifest=json.loads(rev.manifest_json),
                 assets=assets,
@@ -246,13 +241,14 @@ def list_region_scenes(
     return {"region_name": region_name, "layers": layers}
 
 
+
 @public_router.get("/region-scenes")
 def list_public_region_scenes(
     region_name: str = "",
     region_corner: str = "",
     db: Session = Depends(get_db),
 ):
-    """Return enabled, published, public InRealm Mode layers for a Region without requiring a gateway token."""
+    """Return enabled, published, unlisted or public InRealm Mode layers for a Region without requiring a gateway token."""
     from ..config import ASSET_GRANT_TTL, PUBLIC_BASE_URL
     from ..models import AssetGrant, RevisionAsset
     from ..schemas import AssetGrantOut, RegionSceneLayerOut
@@ -338,6 +334,8 @@ def list_public_region_scenes(
     if layers:
         db.commit()
     return {"region_name": region_name, "layers": layers}
+
+
 
 
 

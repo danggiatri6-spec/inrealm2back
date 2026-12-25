@@ -5,7 +5,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..config import ASSET_GRANT_TTL, PUBLIC_BASE_URL
@@ -89,24 +90,27 @@ def create_deployment(
     if gw is None or gw.revoked:
         raise HTTPException(status_code=404, detail="Gateway not found or revoked")
 
-    # Resolve region from request or fall back to active binding
-    region_name = body.region_name.strip()
-    region_corner = body.region_corner.strip()
-    if not region_name:
-        binding = (
-            db.query(RegionBinding)
-            .filter(
-                RegionBinding.gateway_id == gw.id,
-                RegionBinding.scene_id == scene.id,
-                RegionBinding.enabled.is_(True),
-            )
-            .order_by(RegionBinding.id.desc())
-            .first()
+    # Deployment targets must resolve to an enabled binding owned by this
+    # exact gateway and scene; caller-supplied region labels cannot bypass it.
+    requested_region = body.region_name.strip()
+    requested_corner = body.region_corner.strip()
+    binding_query = db.query(RegionBinding).filter(
+        RegionBinding.gateway_id == gw.id,
+        RegionBinding.scene_id == scene.id,
+        RegionBinding.enabled.is_(True),
+    )
+    if requested_region:
+        binding_query = binding_query.filter(RegionBinding.region_name == requested_region)
+    if requested_corner:
+        binding_query = binding_query.filter(RegionBinding.region_corner == requested_corner)
+    binding = binding_query.order_by(RegionBinding.id.desc()).first()
+    if binding is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Deployment target must match an enabled Scene/Gateway region binding",
         )
-        if binding:
-            region_name = binding.region_name
-            if not region_corner:
-                region_corner = binding.region_corner
+    region_name = binding.region_name
+    region_corner = binding.region_corner
 
     now = datetime.now(timezone.utc)
     dep = SceneDeployment(
@@ -160,8 +164,38 @@ def retry_deployment(
     )
     if row is None:
         raise HTTPException(status_code=404, detail="Deployment not found")
-    scene = db.query(Scene).filter(Scene.id == row.scene_id).one()
+    if row.status != "failed":
+        raise HTTPException(status_code=409, detail="Only failed deployments can be retried")
+
+    scene = db.query(Scene).filter(Scene.id == row.scene_id).one_or_none()
+    if scene is None or scene.status != "published":
+        raise HTTPException(status_code=409, detail="Scene must remain published before retrying")
+
+    revision = (
+        db.query(SceneRevision)
+        .filter(
+            SceneRevision.scene_id == scene.id,
+            SceneRevision.revision_number == row.revision_number,
+        )
+        .one_or_none()
+    )
+    if revision is None:
+        raise HTTPException(status_code=409, detail="Deployment revision is no longer available")
+
+    gateway_row = (
+        db.query(GatewayCredential)
+        .filter(
+            GatewayCredential.id == row.gateway_id,
+            GatewayCredential.owner_id == owner_id,
+            GatewayCredential.revoked.is_(False),
+        )
+        .one_or_none()
+    )
+    if gateway_row is None:
+        raise HTTPException(status_code=409, detail="Deployment gateway is unavailable or revoked")
+
     row.status = "queued"
+    row.claim_token_hash = None
     row.stage = "Re-queued for SL Hybrid Viewer Agent"
     row.upload_progress = 0
     row.deploy_progress = 0
@@ -192,11 +226,60 @@ def claim_next_deployment(
     if dep is None:
         return None
 
+    # Atomically transition the selected row from queued to downloading.
+    # Concurrent agents may select the same candidate, but only one UPDATE wins.
+    now = datetime.now(timezone.utc)
+    raw_claim_token = new_opaque_id("dcl_", 32)
+    claimed = (
+        db.query(SceneDeployment)
+        .filter(
+            SceneDeployment.id == dep.id,
+            SceneDeployment.gateway_id == gateway.id,
+            SceneDeployment.owner_id == gateway.owner_id,
+            SceneDeployment.status == "queued",
+        )
+        .update(
+            {
+                SceneDeployment.status: "downloading",
+                SceneDeployment.claim_token_hash: hash_token(raw_claim_token),
+                SceneDeployment.stage: "Claimed by SL Hybrid Viewer Agent",
+                SceneDeployment.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+    )
+    if claimed != 1:
+        db.rollback()
+        return None
+    db.commit()
+    db.refresh(dep)
+
+    binding = (
+        db.query(RegionBinding)
+        .filter(
+            RegionBinding.gateway_id == gateway.id,
+            RegionBinding.scene_id == dep.scene_id,
+            RegionBinding.region_name == dep.region_name,
+            RegionBinding.region_corner == dep.region_corner,
+            RegionBinding.enabled.is_(True),
+        )
+        .one_or_none()
+    )
+    if binding is None:
+        dep.status = "failed"
+        dep.stage = "aborted"
+        dep.error_message = "Deployment region binding is no longer enabled"
+        dep.claim_token_hash = None
+        dep.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        return None
+
     scene = db.query(Scene).filter(Scene.id == dep.scene_id).one_or_none()
     if scene is None or scene.status != "published":
         dep.status = "failed"
         dep.stage = "aborted"
         dep.error_message = "Scene is no longer published"
+        dep.claim_token_hash = None
         dep.updated_at = datetime.now(timezone.utc)
         db.commit()
         return None
@@ -213,6 +296,7 @@ def claim_next_deployment(
         dep.status = "failed"
         dep.stage = "aborted"
         dep.error_message = "Target revision not found"
+        dep.claim_token_hash = None
         dep.updated_at = datetime.now(timezone.utc)
         db.commit()
         return None
@@ -247,13 +331,12 @@ def claim_next_deployment(
         glb_url = f"{PUBLIC_BASE_URL}/api/v1/delivery/assets/{raw_grant}"
         glb_sha = glb_link.sha256
 
-    dep.status = "downloading"
-    dep.stage = "Claimed by SL Hybrid Viewer Agent"
-    dep.updated_at = datetime.now(timezone.utc)
+    # The row was already atomically claimed before issuing any asset grant.
     db.commit()
     db.refresh(dep)
 
     return AgentDeploymentClaimOut(
+        claim_token=raw_claim_token,
         deployment=_deployment_out(dep, scene.title),
         glb_download_url=glb_url,
         glb_sha256=glb_sha,
@@ -266,6 +349,7 @@ def report_deployment_progress(
     deployment_id: str,
     body: DeploymentProgressUpdate,
     gateway: GatewayCredential = Depends(resolve_gateway),
+    claim_token: Annotated[str | None, Header(alias="X-InRealm-Deployment-Claim")] = None,
     db: Session = Depends(get_db),
 ) -> DeploymentOut:
     """Called by SL Hybrid Viewer Agent to report real-time upload/deploy stages and SL object mappings."""
@@ -280,8 +364,31 @@ def report_deployment_progress(
     )
     if dep is None:
         raise HTTPException(status_code=404, detail="Deployment not found")
+    if not claim_token or not dep.claim_token_hash or hash_token(claim_token) != dep.claim_token_hash:
+        raise HTTPException(status_code=409, detail="Invalid or expired deployment claim token")
 
     scene = db.query(Scene).filter(Scene.id == dep.scene_id).one()
+    if dep.status in {"completed", "failed"}:
+        raise HTTPException(status_code=409, detail="Terminal deployments cannot be changed")
+
+    progress_rank = {
+        "queued": 0,
+        "downloading": 1,
+        "parsing": 2,
+        "uploading_meshes": 3,
+        "uploading_materials": 4,
+        "creating_objects": 5,
+        "applying_transforms": 6,
+        "completed": 7,
+        "failed": 8,
+    }
+    if dep.status == "queued":
+        raise HTTPException(status_code=409, detail="Deployment must be claimed before progress can be reported")
+    if progress_rank[body.status] < progress_rank[dep.status]:
+        raise HTTPException(status_code=409, detail="Deployment status cannot move backwards")
+    if body.upload_progress < dep.upload_progress or body.deploy_progress < dep.deploy_progress:
+        raise HTTPException(status_code=409, detail="Deployment progress cannot move backwards")
+
     now = datetime.now(timezone.utc)
     dep.status = body.status
     dep.stage = body.stage
@@ -297,6 +404,7 @@ def report_deployment_progress(
     dep.updated_at = now
     if body.status in {"completed", "failed"}:
         dep.completed_at = now
+        dep.claim_token_hash = None
 
     db.commit()
     db.refresh(dep)

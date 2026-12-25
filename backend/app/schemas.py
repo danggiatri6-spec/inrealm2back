@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -362,7 +362,128 @@ class DeploymentOut(BaseModel):
 
 
 class AgentDeploymentClaimOut(BaseModel):
+    claim_token: str
     deployment: DeploymentOut
     glb_download_url: str | None
     glb_sha256: str | None
     manifest: dict[str, Any]
+
+
+class StreamSessionCreate(BaseModel):
+    quality_preset: Literal["480p24", "540p30", "720p30"] = "480p24"
+    max_watchers: int | None = Field(default=None, ge=1, le=4)
+    allow_control: bool = False
+
+
+class StreamControlToggle(BaseModel):
+    allow_control: bool
+
+
+class StreamSessionOut(BaseModel):
+    id: str
+    status: str
+    quality_preset: str
+    max_watchers: int
+    connected_watchers: int
+    allow_control: bool = False
+    created_at: datetime
+    activated_at: datetime | None
+    ended_at: datetime | None
+    expires_at: datetime
+    viewers_revoked_at: datetime | None
+
+
+class StreamSessionCreated(StreamSessionOut):
+    publisher_token: str
+
+
+class StreamViewTicketOut(BaseModel):
+    ticket: str
+    expires_at: datetime
+    watch_url: str
+
+
+class StreamRevokeOut(BaseModel):
+    session_id: str
+    revoked_at: datetime
+
+
+class StreamRedeemOut(BaseModel):
+    session_id: str
+    status: str
+    quality_preset: str
+    view_credential: str
+    credential_expires_at: datetime
+    signaling_url: str
+    ice_servers: list[dict[str, Any]]
+    allow_control: bool = False
+
+
+class ViewerSessionCreate(BaseModel):
+    avatar_uuid: str = Field(min_length=36, max_length=36)
+    username: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=160)
+    attestation_ref: str = Field(default="", max_length=160)
+    ttl_seconds: int | None = None
+
+
+class ViewerSessionOut(BaseModel):
+    session_id: str
+    avatar_uuid: str
+    username: str
+    label: str
+    attestation_ref: str
+    created_at: datetime
+    expires_at: datetime
+    revoked: bool
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+
+
+class ViewerSessionCreated(ViewerSessionOut):
+    session_token: str
+
+
+class ViewerSessionListOut(BaseModel):
+    sessions: list[ViewerSessionOut]
+
+
+class ViewerSessionRevokeOut(BaseModel):
+    session_id: str
+    revoked: bool
+    revoked_at: datetime
+
+
+class ViewerSessionCreate(BaseModel):
+    avatar_uuid: str = Field(min_length=36, max_length=36)
+    username: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=160)
+    attestation_ref: str = Field(default="", max_length=160)
+    ttl_seconds: int | None = None
+
+
+class ViewerSessionOut(BaseModel):
+    session_id: str
+    avatar_uuid: str
+    username: str
+    label: str
+    attestation_ref: str
+    created_at: datetime
+    expires_at: datetime
+    revoked: bool
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+
+
+class ViewerSessionCreated(ViewerSessionOut):
+    session_token: str
+
+
+class ViewerSessionListOut(BaseModel):
+    sessions: list[ViewerSessionOut]
+
+
+class ViewerSessionRevokeOut(BaseModel):
+    session_id: str
+    revoked: bool
+    revoked_at: datetime

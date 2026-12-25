@@ -56,6 +56,21 @@ class Scene(Base):
     bindings: Mapped[list[RegionBinding]] = relationship(back_populates="scene", cascade="all, delete-orphan")
 
 
+class SceneAvatarGrant(Base):
+    """Explicit permission for one SL avatar to rez one non-public scene."""
+
+    __tablename__ = "scene_avatar_grants"
+    __table_args__ = (UniqueConstraint("scene_id", "avatar_uuid", name="uq_scene_avatar_grant"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    scene_id: Mapped[str] = mapped_column(ForeignKey("scenes.id", ondelete="CASCADE"), index=True)
+    avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    granted_by_owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class SceneRevision(Base):
     __tablename__ = "scene_revisions"
     __table_args__ = (UniqueConstraint("scene_id", "revision_number", name="uq_scene_revision"),)
@@ -267,6 +282,7 @@ class SceneDeployment(Base):
     region_corner: Mapped[str] = mapped_column(String(128), default="")
     # queued | downloading | parsing | uploading_meshes | uploading_materials | creating_objects | applying_transforms | completed | failed
     status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    claim_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     stage: Mapped[str] = mapped_column(String(64), default="queued")
     upload_progress: Mapped[int] = mapped_column(Integer, default=0)
     deploy_progress: Mapped[int] = mapped_column(Integer, default=0)
@@ -337,18 +353,6 @@ class InRealmParcelAccess(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
-class InRealmSLRequestNonce(Base):
-    """Persistent replay protection for signed viewer requests."""
-
-    __tablename__ = "inrealm_sl_request_nonces"
-    __table_args__ = (UniqueConstraint("avatar_uuid", "nonce", name="uq_inrealm_sl_avatar_nonce"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
-    nonce: Mapped[str] = mapped_column(String(96))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
 class InRealmSceneAllowedAvatar(Base):
     """Database-backed allowlist and L$/week billing state for SL scene users."""
 
@@ -362,3 +366,96 @@ class InRealmSceneAllowedAvatar(Base):
     auto_bill_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     last_billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RegionOwnerGrant(Base):
+    """Trusted grant of region-level scene/build management to one SL avatar."""
+
+    __tablename__ = "inrealm_region_owner_grants"
+    __table_args__ = (UniqueConstraint("avatar_uuid", "region_name", "region_corner", name="uq_inrealm_region_owner_scope"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    region_name: Mapped[str] = mapped_column(String(128), index=True)
+    region_corner: Mapped[str] = mapped_column(String(128), default="")
+    granted_by_owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ViewerSession(Base):
+    """A server-issued viewer session bound to exactly one SL avatar.
+
+    The raw session token is returned once at provisioning time and only its
+    SHA-256 hash is stored. Viewer requests are authenticated exclusively by
+    this token; avatar UUID / username are read from this row, never from
+    client-supplied identity headers.
+    """
+
+    __tablename__ = "viewer_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
+    username: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(160), default="")
+    attestation_ref: Mapped[str] = mapped_column(String(160), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class StreamSession(Base):
+    """A PC Viewer -> phone WebRTC stream owned by an InRealm owner.
+
+    One owner/avatar may have multiple independent sessions. Raw publisher
+    tokens are never stored; only their SHA-256 hashes are persisted.
+    """
+
+    __tablename__ = "stream_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    publisher_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    quality_preset: Mapped[str] = mapped_column(String(16), default="480p24")
+    max_watchers: Mapped[int] = mapped_column(Integer, default=1)
+    allow_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    viewers_revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_publisher_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class StreamViewTicket(Base):
+    """Single-use, short-lived ticket redeemed by a phone watch page."""
+
+    __tablename__ = "stream_view_tickets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("stream_sessions.id"), index=True)
+    ticket_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    redeemed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class StreamViewCredential(Base):
+    """Short-lived, individually revocable credential for a phone watcher."""
+
+    __tablename__ = "stream_view_credentials"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("stream_sessions.id"), index=True)
+    ticket_id: Mapped[str | None] = mapped_column(ForeignKey("stream_view_tickets.id"), nullable=True)
+    credential_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
