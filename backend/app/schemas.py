@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -369,7 +369,6 @@ class AgentDeploymentClaimOut(BaseModel):
 
 
 class StreamSessionCreate(BaseModel):
-    from typing import Literal
     quality_preset: Literal["480p24", "540p30", "720p30"] = "480p24"
     max_watchers: int | None = Field(default=None, ge=1, le=4)
     allow_control: bool = False
