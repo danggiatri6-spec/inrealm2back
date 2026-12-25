@@ -340,3 +340,14 @@ class InRealmSLRequestNonce(Base):
     avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
     nonce: Mapped[str] = mapped_column(String(96))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ImagoBridgeTokenUse(Base):
+    """Single-use jti records for short-lived Imago-to-InRealm scene export tokens."""
+
+    __tablename__ = "imago_bridge_token_uses"
+
+    token_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    imago_user_id: Mapped[str] = mapped_column(String(128), index=True)
+    source_scene_id: Mapped[str] = mapped_column(String(128), index=True)
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
