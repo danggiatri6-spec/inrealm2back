@@ -33,7 +33,7 @@ PYTHONPATH=$PWD python scripts/seed_demo.py
 API docs: `http://127.0.0.1:8000/docs`  
 Health: `http://127.0.0.1:8000/api/health`
 
-The shared `dev-owner-key-change-me` key is a development-only compatibility shortcut. It is rejected in production. New local owner credentials can be issued by setting `INREALM_PROVISIONING_KEY` and calling the provisioning endpoint.
+Owner API access uses individually provisioned credentials. Set `INREALM_PROVISIONING_KEY` and call the owner credential provisioning endpoint; there is no shared Viewer-side owner key.
 
 ## Cloud / Viewer configuration
 
@@ -49,7 +49,7 @@ The shared `dev-owner-key-change-me` key is a development-only compatibility sho
 - `INREALM_S3_ENDPOINT_URL`: optional custom S3-compatible endpoint.
 - `INREALM_ENV=production`: enables production configuration checks.
 - `INREALM_DATA_DIR`: persistent data directory.
-- `INREALM_VIEWER_SECRET`: at least 32 characters in production; verifies the native Viewer SL identity assertion (`UUID|username|timestamp|nonce`).
+- `INREALM_VIEWER_SESSION_TTL`: viewer session lifetime in seconds (300–7776000; default 30 days). Viewer identity uses opaque server-issued session tokens; no shared HMAC secret is shipped in the Viewer.
 - `INREALM_CHECKOUT_SECRET`: at least 32 characters in production; verifies checkout-signed inventory entitlements.
 - `INREALM_ASSET_ALLOWED_HOSTS`: comma-separated HTTPS hostnames allowed for inventory GLB asset URLs; required in production.
 
@@ -74,6 +74,6 @@ See [Cloud Migration and Deployment Boundary](docs/operations/migration-and-depl
 
 ## SL-linked Inventory and parcel instances
 
-The native Viewer sends `X-InRealm-SL-Avatar-UUID`, `X-InRealm-SL-Username`, `X-InRealm-SL-Timestamp`, `X-InRealm-SL-Signature`, and `X-InRealm-SL-Nonce`. The signature uses HMAC-SHA256 over the normalized identity, timestamp, and nonce. Nonces are persisted to reject replay within the timestamp validity window. Checkout services sign `guest-orders` and `guest-purchase` entitlements with `INREALM_CHECKOUT_SECRET`; this secret must never be shipped to browser code.
+The native Viewer stores a per-avatar opaque session token in `InRealmViewerSessionToken` and sends it as `Authorization: Bearer <token>`. A trusted server-side operator provisions the token with `POST /api/v1/admin/viewer-sessions`; only the SHA-256 token hash is stored. The session is bound to one avatar UUID and username, expires according to `INREALM_VIEWER_SESSION_TTL`, and can be revoked. The Viewer verifies `GET /api/v1/viewer/session` before using the token and refuses to use a token bound to a different logged-in avatar. Checkout services sign `guest-orders` and `guest-purchase` entitlements with `INREALM_CHECKOUT_SECRET`; this secret must never be shipped to browser code.
 
-Important security boundary: the SL Viewer HMAC is a client assertion, not an authoritative Linden Lab identity attestation. A secret distributed in a public client can be extracted. Parcel-instance mutations now require an enabled owner-managed ACL; missing ACLs deny rez/copy/transform/delete by default. The ACL is an application-level grant registry, not a live Linden Lab land-rights check. Parcel owner and builder UUIDs must be provisioned from a trusted administrative workflow; never accept Viewer-supplied UUIDs as proof of ownership or group permissions. Connect ACL provisioning and revocation to a trusted land-permission source before broad public rollout. Do not treat the Viewer UI as an authorization boundary.
+Important security boundary: viewer-session provisioning must follow an out-of-band trusted avatar-ownership attestation. This backend does not call a Linden Lab identity-verification API; an operator must not mint sessions for arbitrary, unverified UUIDs. Parcel-instance mutations require an enabled owner-managed ACL; missing ACLs deny rez/copy/transform/delete by default. The ACL is an application-level grant registry, not a live Linden Lab land-rights check. Parcel owner and builder UUIDs must be provisioned from a trusted land-permission workflow; never accept Viewer-supplied UUIDs as proof of ownership or group permissions. Do not treat the Viewer UI as an authorization boundary.
