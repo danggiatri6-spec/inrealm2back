@@ -155,3 +155,59 @@ if APP_ENV == "production":
 
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+# Mobile WebRTC stream gateway. Production must supply TURN/STUN so phones
+# behind carrier NAT can establish media paths reliably.
+STREAM_TICKET_TTL = int(os.getenv("INREALM_STREAM_TICKET_TTL", "120"))
+STREAM_CREDENTIAL_TTL = int(os.getenv("INREALM_STREAM_CREDENTIAL_TTL", "900"))
+STREAM_SESSION_TTL = int(os.getenv("INREALM_STREAM_SESSION_TTL", "43200"))
+STREAM_MAX_WATCHERS = int(os.getenv("INREALM_STREAM_MAX_WATCHERS", "1"))
+STREAM_HELLO_TIMEOUT = float(os.getenv("INREALM_STREAM_HELLO_TIMEOUT", "5"))
+STREAM_HEARTBEAT_SECONDS = float(os.getenv("INREALM_STREAM_HEARTBEAT_SECONDS", "20"))
+STREAM_WATCHER_IDLE_SECONDS = float(os.getenv("INREALM_STREAM_WATCHER_IDLE_SECONDS", str(STREAM_HEARTBEAT_SECONDS * 3)))
+STREAM_CONTROL_MAX_PER_SEC = float(os.getenv("INREALM_STREAM_CONTROL_MAX_PER_SEC", "30"))
+STREAM_CONTROL_BURST = int(os.getenv("INREALM_STREAM_CONTROL_BURST", "60"))
+if STREAM_TICKET_TTL <= 0 or STREAM_CREDENTIAL_TTL <= 0 or STREAM_SESSION_TTL <= 0:
+    raise RuntimeError("INREALM_STREAM_* TTL settings must be positive")
+if not 1 <= STREAM_MAX_WATCHERS <= 4:
+    raise RuntimeError("INREALM_STREAM_MAX_WATCHERS must be between 1 and 4")
+if STREAM_HEARTBEAT_SECONDS <= 0 or STREAM_WATCHER_IDLE_SECONDS < STREAM_HEARTBEAT_SECONDS:
+    raise RuntimeError("INREALM_STREAM_WATCHER_IDLE_SECONDS must be >= STREAM_HEARTBEAT_SECONDS > 0")
+if STREAM_CONTROL_MAX_PER_SEC <= 0 or STREAM_CONTROL_BURST < 1:
+    raise RuntimeError("INREALM_STREAM_CONTROL_MAX_PER_SEC must be > 0 and BURST >= 1")
+
+
+def _parse_stream_ice_servers(raw: str) -> list[dict]:
+    if not raw.strip():
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must be valid JSON") from exc
+    if not isinstance(parsed, list):
+        raise RuntimeError("INREALM_STREAM_ICE_SERVERS must be a JSON array")
+    servers: list[dict] = []
+    for entry in parsed:
+        if not isinstance(entry, dict) or set(entry) - {"urls", "username", "credential"}:
+            raise RuntimeError("ICE server entries must contain only urls/username/credential")
+        urls = entry.get("urls")
+        if isinstance(urls, str):
+            urls = [urls]
+        if not isinstance(urls, list) or not urls or not all(
+            isinstance(url, str) and url.startswith(("stun:", "stuns:", "turn:", "turns:"))
+            for url in urls
+        ):
+            raise RuntimeError("ICE server urls must be STUN/TURN URIs")
+        server = {"urls": urls}
+        if "username" in entry:
+            server["username"] = str(entry["username"])
+        if "credential" in entry:
+            server["credential"] = str(entry["credential"])
+        servers.append(server)
+    return servers
+
+
+STREAM_ICE_SERVERS = _parse_stream_ice_servers(os.getenv("INREALM_STREAM_ICE_SERVERS", ""))
+if APP_ENV == "production" and not STREAM_ICE_SERVERS:
+    raise RuntimeError("INREALM_STREAM_ICE_SERVERS must configure STUN/TURN in production")
