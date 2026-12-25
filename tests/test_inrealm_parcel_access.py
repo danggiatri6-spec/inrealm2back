@@ -8,7 +8,7 @@ from unittest.mock import Mock
 from fastapi import HTTPException
 
 from backend.app.models import InRealmParcelAccess
-from backend.app.routers.inrealm import _require_parcel_build_access
+from backend.app.routers.inrealm import _require_parcel_build_access, get_parcel_build_permission
 from backend.app.security import SLIdentity
 
 
@@ -35,6 +35,25 @@ class TestParcelBuildAccess(unittest.TestCase):
             builder_avatar_uuids_json=json.dumps([BUILDER]),
             enabled=enabled,
         )
+
+    def test_build_permission_endpoint_reports_unmanaged_parcel(self):
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(None))
+        self.assertEqual(result, {"parcelUuid": PARCEL, "managed": False, "canBuild": False})
+
+    def test_build_permission_endpoint_grants_owner_and_builder(self):
+        owner = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access()))
+        builder = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(self._access()))
+        self.assertTrue(owner["managed"])
+        self.assertTrue(owner["canBuild"])
+        self.assertTrue(builder["canBuild"])
+
+    def test_build_permission_endpoint_denies_stranger_and_disabled_acl(self):
+        stranger = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(self._access()))
+        disabled = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access(enabled=False)))
+        self.assertTrue(stranger["managed"])
+        self.assertFalse(stranger["canBuild"])
+        self.assertTrue(disabled["managed"])
+        self.assertFalse(disabled["canBuild"])
 
     def test_missing_acl_denies_by_default(self):
         with self.assertRaises(HTTPException) as caught:
