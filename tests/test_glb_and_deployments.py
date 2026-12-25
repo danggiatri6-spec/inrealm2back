@@ -13,6 +13,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app.database import Base, get_db
 from backend.app.main import app
+from backend.app.models import RegionBinding, SceneDeployment
 
 
 def minimal_glb() -> bytes:
@@ -313,6 +314,36 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
                 },
             )
             self.assertEqual(new_worker_report.status_code, 200, new_worker_report.text)
+
+            # If the binding is revoked between queueing and claim, the claim
+            # must abort and its newly minted per-attempt token must be erased.
+            aborted_dep = self.client.post(
+                "/api/v1/deployments",
+                headers=self.owner_headers,
+                json={"scene_id": scene_id, "gateway_id": gw["id"]},
+            )
+            self.assertEqual(aborted_dep.status_code, 201, aborted_dep.text)
+            aborted_id = aborted_dep.json()["id"]
+            with self.Session() as db:
+                binding = db.query(RegionBinding).filter(
+                    RegionBinding.gateway_id == gw["id"],
+                    RegionBinding.scene_id == scene_id,
+                ).one()
+                binding.enabled = False
+                db.commit()
+
+            aborted_claim = self.client.post(
+                "/api/v1/sl/deployments/claim",
+                headers={"X-InRealm-Gateway": gw["token"]},
+            )
+            self.assertEqual(aborted_claim.status_code, 200, aborted_claim.text)
+            self.assertIsNone(aborted_claim.json())
+            with self.Session() as db:
+                aborted_row = db.query(SceneDeployment).filter(
+                    SceneDeployment.id == aborted_id,
+                ).one()
+                self.assertEqual(aborted_row.status, "failed")
+                self.assertIsNone(aborted_row.claim_token_hash)
 
 
 if __name__ == "__main__":
