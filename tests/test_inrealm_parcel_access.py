@@ -21,10 +21,16 @@ PARCEL = "0524ce55-3a9f-4c45-b506-a66166d799f8"
 class TestParcelBuildAccess(unittest.TestCase):
     def _db(self, access):
         db = Mock()
-        query = Mock()
-        query.filter.return_value = query
-        query.one_or_none.return_value = access
-        db.query.return_value = query
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = access
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = None
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db.query.side_effect = [acl_query, binding_query, grant_query]
         return db
 
     def _access(self, enabled=True):
