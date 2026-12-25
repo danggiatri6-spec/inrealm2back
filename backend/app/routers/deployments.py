@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
@@ -195,6 +195,7 @@ def retry_deployment(
         raise HTTPException(status_code=409, detail="Deployment gateway is unavailable or revoked")
 
     row.status = "queued"
+    row.claim_token_hash = None
     row.stage = "Re-queued for SL Hybrid Viewer Agent"
     row.upload_progress = 0
     row.deploy_progress = 0
@@ -228,6 +229,7 @@ def claim_next_deployment(
     # Atomically transition the selected row from queued to downloading.
     # Concurrent agents may select the same candidate, but only one UPDATE wins.
     now = datetime.now(timezone.utc)
+    raw_claim_token = new_opaque_id("dcl_", 32)
     claimed = (
         db.query(SceneDeployment)
         .filter(
@@ -239,6 +241,7 @@ def claim_next_deployment(
         .update(
             {
                 SceneDeployment.status: "downloading",
+                SceneDeployment.claim_token_hash: hash_token(raw_claim_token),
                 SceneDeployment.stage: "Claimed by SL Hybrid Viewer Agent",
                 SceneDeployment.updated_at: now,
             },
@@ -330,6 +333,7 @@ def claim_next_deployment(
     db.refresh(dep)
 
     return AgentDeploymentClaimOut(
+        claim_token=raw_claim_token,
         deployment=_deployment_out(dep, scene.title),
         glb_download_url=glb_url,
         glb_sha256=glb_sha,
@@ -342,6 +346,7 @@ def report_deployment_progress(
     deployment_id: str,
     body: DeploymentProgressUpdate,
     gateway: GatewayCredential = Depends(resolve_gateway),
+    claim_token: Annotated[str | None, Header(alias="X-InRealm-Deployment-Claim")] = None,
     db: Session = Depends(get_db),
 ) -> DeploymentOut:
     """Called by SL Hybrid Viewer Agent to report real-time upload/deploy stages and SL object mappings."""
@@ -356,6 +361,8 @@ def report_deployment_progress(
     )
     if dep is None:
         raise HTTPException(status_code=404, detail="Deployment not found")
+    if not claim_token or not dep.claim_token_hash or hash_token(claim_token) != dep.claim_token_hash:
+        raise HTTPException(status_code=409, detail="Invalid or expired deployment claim token")
 
     scene = db.query(Scene).filter(Scene.id == dep.scene_id).one()
     if dep.status in {"completed", "failed"}:
@@ -394,6 +401,7 @@ def report_deployment_progress(
     dep.updated_at = now
     if body.status in {"completed", "failed"}:
         dep.completed_at = now
+        dep.claim_token_hash = None
 
     db.commit()
     db.refresh(dep)
