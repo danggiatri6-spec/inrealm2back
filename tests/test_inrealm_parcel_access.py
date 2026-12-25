@@ -97,6 +97,27 @@ class TestParcelBuildAccess(unittest.TestCase):
         self.assertEqual(result["role"], "region_owner")
         self.assertEqual(result["scope"], "region")
 
+    def test_region_owner_grant_is_enforced_on_mutating_build_acl_helper(self):
+        db = Mock()
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = None
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = RegionOwnerGrant(
+            id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        db.query.side_effect = [acl_query, binding_query, grant_query]
+        self.assertIsNone(_require_parcel_build_access(db, PARCEL, SLIdentity(STRANGER, "region-owner")))
+
     def test_region_owner_can_manage_parcel_acl_only_with_exact_region_grant(self):
         db = Mock()
         binding_query = Mock()
