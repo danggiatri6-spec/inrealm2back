@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from backend.app.models import InRealmParcelAccess, RegionBinding
+from backend.app.models import InRealmParcelAccess, RegionBinding, RegionOwnerGrant
 from backend.app.routers.inrealm import _require_parcel_build_access, get_parcel_build_permission
 from backend.app.security import SLIdentity
 
@@ -38,7 +38,7 @@ class TestParcelBuildAccess(unittest.TestCase):
 
     def test_build_permission_endpoint_reports_unmanaged_parcel(self):
         result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(None))
-        self.assertEqual(result, {"parcelUuid": PARCEL, "managed": False, "canBuild": False})
+        self.assertEqual(result, {"parcelUuid": PARCEL, "managed": False, "canBuild": False, "role": "player", "scope": "none"})
 
     def test_active_scene_binding_without_acl_is_managed_and_denied(self):
         db = Mock()
@@ -48,17 +48,68 @@ class TestParcelBuildAccess(unittest.TestCase):
         binding_query = Mock()
         binding_query.filter.return_value = binding_query
         binding_query.one_or_none.return_value = RegionBinding(
-            id=1,
-            gateway_id="gateway-1",
-            scene_id="scene-1",
-            parcel_id=PARCEL,
-            enabled=True,
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
         )
-        db.query.side_effect = [acl_query, binding_query]
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db.query.side_effect = [acl_query, binding_query, grant_query]
 
         result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), db)
         self.assertTrue(result["managed"])
         self.assertFalse(result["canBuild"])
+        self.assertEqual(result["role"], "player")
+        self.assertEqual(result["scope"], "none")
+
+    def test_region_owner_can_build_in_exact_bound_region_without_parcel_acl(self):
+        db = Mock()
+        access_query = Mock()
+        access_query.filter.return_value = access_query
+        access_query.one_or_none.return_value = None
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = binding
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = RegionOwnerGrant(
+            id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        db.query.side_effect = [access_query, binding_query, grant_query]
+
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "region-owner"), db)
+        self.assertTrue(result["managed"])
+        self.assertTrue(result["canBuild"])
+        self.assertEqual(result["role"], "region_owner")
+        self.assertEqual(result["scope"], "region")
+
+    def test_region_owner_grant_does_not_apply_to_other_region_corner(self):
+        db = Mock()
+        access_query = Mock()
+        access_query.filter.return_value = access_query
+        access_query.one_or_none.return_value = None
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<256, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db.query.side_effect = [access_query, binding_query, grant_query]
+
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "player"), db)
+        self.assertFalse(result["canBuild"])
+        self.assertEqual(result["role"], "player")
 
     def test_build_permission_endpoint_grants_owner_and_builder(self):
         owner = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access()))
