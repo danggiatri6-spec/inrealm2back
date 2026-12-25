@@ -20,12 +20,13 @@ OWNER_API_KEY = os.getenv("INREALM_OWNER_API_KEY")
 if APP_ENV != "production" and not OWNER_API_KEY:
     OWNER_API_KEY = "dev-owner-key-change-me"
 
-INREALM_VIEWER_SECRET = os.getenv("INREALM_VIEWER_SECRET")
 INREALM_CHECKOUT_SECRET = os.getenv("INREALM_CHECKOUT_SECRET")
-if APP_ENV == "production" and not INREALM_VIEWER_SECRET:
-    raise RuntimeError("INREALM_VIEWER_SECRET must be set in production")
-if APP_ENV == "production" and len(INREALM_VIEWER_SECRET) < 32:
-    raise RuntimeError("INREALM_VIEWER_SECRET must contain at least 32 characters")
+# Viewer identity uses opaque per-session tokens provisioned server-side.
+VIEWER_SESSION_TTL_SECONDS = int(os.getenv("INREALM_VIEWER_SESSION_TTL", str(30 * 24 * 3600)))
+VIEWER_SESSION_MIN_TTL_SECONDS = 300
+VIEWER_SESSION_MAX_TTL_SECONDS = 90 * 24 * 3600
+if not (VIEWER_SESSION_MIN_TTL_SECONDS <= VIEWER_SESSION_TTL_SECONDS <= VIEWER_SESSION_MAX_TTL_SECONDS):
+    raise RuntimeError("INREALM_VIEWER_SESSION_TTL must be between 300 and 7776000 seconds")
 if APP_ENV == "production" and not INREALM_CHECKOUT_SECRET:
     raise RuntimeError("INREALM_CHECKOUT_SECRET must be set in production")
 if APP_ENV == "production" and len(INREALM_CHECKOUT_SECRET) < 32:
