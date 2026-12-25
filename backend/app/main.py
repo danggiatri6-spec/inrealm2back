@@ -56,7 +56,13 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-SL-Avatar-UUID",
                 "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",
             },
-            "ImagoExportToken": {\n                "type": "http",\n                "scheme": "bearer",\n                "bearerFormat": "opaque",\n                "description": "Single-use, short-lived token issued by the Imago API for one authorized source scene.",\n            },\n            "GatewayToken": {
+            "ImagoExportToken": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "opaque",
+                "description": "Single-use, short-lived token issued by the Imago API for one authorized source scene.",
+            },
+            "GatewayToken": {
                 "type": "apiKey",
                 "in": "header",
                 "name": "X-InRealm-Gateway",
@@ -73,7 +79,9 @@ def _openapi_with_auth_schemes() -> dict:
             security = None
             if path.startswith("/api/v1/admin/owners"):
                 security = [{"ProvisioningKey": []}]
-            elif path.startswith("/api/v1/integrations/imago/"):\n                security = [{"ImagoExportToken": []}]\n            elif path.startswith("/api/v1/sl/"):
+            elif path.startswith("/api/v1/integrations/imago/"):
+                security = [{"ImagoExportToken": []}]
+            elif path.startswith("/api/v1/sl/"):
                 security = [{"GatewayToken": []}]
             elif path.startswith("/api/v1/inrealm/") and path != "/api/v1/inrealm/guest-orders":
                 security = [{"SLViewerIdentity": []}]
@@ -270,7 +278,8 @@ app.include_router(sl.router)
 app.include_router(inrealm.router)
 app.include_router(preview.router)
 app.include_router(packs.router)
-app.include_router(deployments.router)\napp.include_router(imago_bridge.router)
+app.include_router(deployments.router)
+app.include_router(imago_bridge.router)
 
 
 
