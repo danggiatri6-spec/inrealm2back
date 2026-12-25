@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -32,7 +33,7 @@ class TestAvatarSceneCatalogVisibility(unittest.TestCase):
         app.dependency_overrides[get_db] = override_get_db
         self.client = TestClient(app)
         self.client.__enter__()
-        self.patch = __import__("unittest").mock.patch.object(owners, "PROVISIONING_KEY", PROVISIONING_KEY)
+        self.patch = patch.object(owners, "PROVISIONING_KEY", PROVISIONING_KEY)
         self.patch.start()
         created = self.client.post(
             "/api/v1/admin/viewer-sessions",
