@@ -275,7 +275,7 @@ def list_public_region_scenes(
             continue
 
         scene = db.query(Scene).filter(Scene.id == b.scene_id).one_or_none()
-        if not scene or scene.status != "published" or scene.visibility != "public":
+        if not scene or scene.status != "published" or scene.visibility not in {"unlisted", "public"}:
             continue
         if scene.current_revision < 1:
             continue
