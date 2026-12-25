@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from backend.app.models import InRealmParcelAccess
+from backend.app.models import InRealmParcelAccess, RegionBinding
 from backend.app.routers.inrealm import _require_parcel_build_access, get_parcel_build_permission
 from backend.app.security import SLIdentity
 
@@ -39,6 +39,26 @@ class TestParcelBuildAccess(unittest.TestCase):
     def test_build_permission_endpoint_reports_unmanaged_parcel(self):
         result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(None))
         self.assertEqual(result, {"parcelUuid": PARCEL, "managed": False, "canBuild": False})
+
+    def test_active_scene_binding_without_acl_is_managed_and_denied(self):
+        db = Mock()
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = None
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1,
+            gateway_id="gateway-1",
+            scene_id="scene-1",
+            parcel_id=PARCEL,
+            enabled=True,
+        )
+        db.query.side_effect = [acl_query, binding_query]
+
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), db)
+        self.assertTrue(result["managed"])
+        self.assertFalse(result["canBuild"])
 
     def test_build_permission_endpoint_grants_owner_and_builder(self):
         owner = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access()))
