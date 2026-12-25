@@ -210,28 +210,27 @@ def _parse_stream_ice_servers(raw: str) -> list[dict]:
 
 
 def _validate_production_turn(servers: list[dict]) -> None:
-    """Require an authenticated TURN relay; STUN-only is insufficient for carrier NAT."""
+    """Require a TURN relay; production credentials are generated per viewer ticket."""
     for server in servers:
         urls = server.get("urls", [])
         if isinstance(urls, str):
             urls = [urls]
-        has_turn = any(url.startswith(("turn:", "turns:")) for url in urls)
-        if (
-            has_turn
-            and isinstance(server.get("username"), str)
-            and server["username"].strip()
-            and isinstance(server.get("credential"), str)
-            and server["credential"].strip()
-        ):
+        if any(url.startswith(("turn:", "turns:")) for url in urls):
             return
     raise RuntimeError(
-        "Production INREALM_STREAM_ICE_SERVERS must include at least one authenticated "
-        "TURN/TURNS server with non-empty username and credential; STUN-only is not sufficient"
+        "Production INREALM_STREAM_ICE_SERVERS must include at least one TURN/TURNS URL; "
+        "STUN-only is not sufficient"
     )
 
 
 STREAM_ICE_SERVERS = _parse_stream_ice_servers(os.getenv("INREALM_STREAM_ICE_SERVERS", ""))
+STREAM_TURN_SHARED_SECRET = os.getenv("INREALM_STREAM_TURN_SHARED_SECRET", "")
 if APP_ENV == "production":
     if not STREAM_ICE_SERVERS:
         raise RuntimeError("INREALM_STREAM_ICE_SERVERS must configure STUN/TURN in production")
     _validate_production_turn(STREAM_ICE_SERVERS)
+    if len(STREAM_TURN_SHARED_SECRET) < 32:
+        raise RuntimeError(
+            "INREALM_STREAM_TURN_SHARED_SECRET must contain at least 32 characters "
+            "and match the TURN server static-auth-secret"
+        )
