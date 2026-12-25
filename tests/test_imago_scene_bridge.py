@@ -191,6 +191,58 @@ class ImagoSceneBridgeTests(unittest.TestCase):
         self.assertEqual(response.json()["count"], 1)
         self.assertEqual(response.json()["scenes"][0]["id"], "scene-imago-own")
 
+    def test_admin_scene_list_can_read_all_imago_owned_scenes(self) -> None:
+        with self.Session() as db:
+            db.add_all([
+                Scene(
+                    id="scene-admin-one",
+                    owner_id="imago:user-one",
+                    title="One",
+                    description="",
+                    visibility="private",
+                    status="draft",
+                    current_revision=1,
+                ),
+                Scene(
+                    id="scene-admin-two",
+                    owner_id="imago:user-two",
+                    title="Two",
+                    description="",
+                    visibility="public",
+                    status="published",
+                    current_revision=1,
+                ),
+                Scene(
+                    id="scene-admin-native",
+                    owner_id="native-owner",
+                    title="Native",
+                    description="",
+                    visibility="public",
+                    status="published",
+                    current_revision=1,
+                ),
+            ])
+            db.commit()
+        token = signed_bridge_token(
+            self.secret,
+            jti="list-admin-scenes",
+            source_scene_id="*",
+            source_owner_id="*",
+            role="admin",
+            scope=["scene:read"],
+        )
+        with patch("backend.app.routers.imago_bridge.IMAGO_BRIDGE_SECRET", self.secret):
+            response = self.client.get(
+                "/api/v1/integrations/imago/scenes",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["count"], 2)
+        self.assertEqual(
+            {row["id"] for row in response.json()["scenes"]},
+            {"scene-admin-one", "scene-admin-two"},
+        )
+
     def test_token_cannot_export_a_different_source_scene(self) -> None:
         metadata = {
             "sourceSceneId": "space-other",
