@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "alembic/**"
+      - "alembic.ini"
       - ".github/workflows/stream-gateway-backend-tests.yml"
 
 jobs:
@@ -32,3 +34,15 @@ jobs:
         env:
           PYTHONPATH: .
         run: python -m unittest discover -s tests -p "test_stream_*.py" -v
+      - name: Upgrade complete Alembic chain on SQLite
+        run: |
+          cd ..
+          mkdir -p "$RUNNER_TEMP/inrealm-migration-data"
+          INREALM_ENV=test \
+          INREALM_DATA_DIR="$RUNNER_TEMP/inrealm-migration-data" \
+          INREALM_DATABASE_URL="sqlite:///$RUNNER_TEMP/inrealm-migration.db" \
+          PYTHONPATH=. alembic upgrade head
+          INREALM_ENV=test \
+          INREALM_DATA_DIR="$RUNNER_TEMP/inrealm-migration-data" \
+          INREALM_DATABASE_URL="sqlite:///$RUNNER_TEMP/inrealm-migration.db" \
+          PYTHONPATH=. alembic current
