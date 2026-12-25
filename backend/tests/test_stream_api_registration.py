@@ -14,6 +14,7 @@ class StreamApiRegistrationTests(unittest.TestCase):
         self.assertIn("/api/v1/stream/sessions/{session_id}", paths)
         self.assertIn("/api/v1/stream/tickets/{ticket}/redeem", paths)
         self.assertIn("/api/v1/public/region-scenes", paths)
+        self.assertIn("/api/v1/inrealm/scenes/{scene_id}/placement", paths)
 
     def test_publisher_token_is_documented_as_a_header_security_scheme(self) -> None:
         schema = app.openapi()
