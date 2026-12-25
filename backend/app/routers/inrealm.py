@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 import uuid
 from urllib.parse import urlsplit
@@ -636,31 +637,61 @@ def _binding_summary(b: RegionBinding) -> dict[str, Any]:
     }
 
 
+def _normalize_avatar_name(raw: str) -> str:
+    name = " ".join((raw or "").strip().lower().split())
+    if name.endswith(" resident"):
+        name = name[: -len(" resident")].strip()
+    return name
+
+
+def _allowed_scene_avatars() -> set[str]:
+    raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
+    return {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
+
+
+def _avatar_is_authorized_for_scenes(identity: SLIdentity) -> bool:
+    allowed = _allowed_scene_avatars()
+    if not allowed:
+        return True
+    return _normalize_avatar_name(identity.avatar_name) in allowed
+
+
+def _require_scene_rez_avatar(identity: SLIdentity) -> None:
+    if not _avatar_is_authorized_for_scenes(identity):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Avatar '{identity.avatar_name or identity.avatar_uuid}' is not authorized to use or rez scenes",
+        )
+
+
 @router.get("/scenes")
 def list_rezzable_scenes(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """List scenes this avatar can rez, including any currently active parcel binding (no token input)."""
-    scenes = db.query(Scene).filter(Scene.status == "published").order_by(Scene.updated_at.desc()).all()
+    authorized = _avatar_is_authorized_for_scenes(identity)
     items = []
-    for s in scenes:
-        active = (
-            db.query(RegionBinding)
-            .filter(RegionBinding.scene_id == s.id, RegionBinding.enabled.is_(True))
-            .order_by(RegionBinding.id.desc())
-            .first()
-        )
-        items.append({
-            "scene_id": s.id,
-            "title": s.title,
-            "description": s.description,
-            "current_revision": s.current_revision,
-            "active_binding": _binding_summary(active) if active else None,
-        })
+    if authorized:
+        scenes = db.query(Scene).filter(Scene.status == "published").order_by(Scene.updated_at.desc()).all()
+        for s in scenes:
+            active = (
+                db.query(RegionBinding)
+                .filter(RegionBinding.scene_id == s.id, RegionBinding.enabled.is_(True))
+                .order_by(RegionBinding.id.desc())
+                .first()
+            )
+            items.append({
+                "scene_id": s.id,
+                "title": s.title,
+                "description": s.description,
+                "current_revision": s.current_revision,
+                "active_binding": _binding_summary(active) if active else None,
+            })
     return {
         "avatar_uuid": identity.avatar_uuid,
         "avatar_name": identity.avatar_name,
+        "authorized": authorized,
         "scenes": items,
     }
 
@@ -673,6 +704,7 @@ def rez_scene_for_avatar(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
+    _require_scene_rez_avatar(identity)
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")

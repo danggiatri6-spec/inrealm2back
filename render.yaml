@@ -19,6 +19,8 @@ services:
         value: https://viewer.inrealm.cc,https://inrealm2-web.onrender.com
       - key: INREALM_ASSET_ALLOWED_HOSTS
         value: viewer.inrealm.cc,inrealm2-web.onrender.com,inrealm2-api.onrender.com
+      - key: INREALM_SCENE_ALLOWED_AVATARS
+        value: fashiona
       - key: INREALM_STORAGE_BACKEND
         value: s3
       - key: INREALM_S3_PREFIX
