@@ -44,3 +44,6 @@ services:
         generateValue: true
       - key: INREALM_CHECKOUT_SECRET
         generateValue: true
+      # Copy this generated value to IMAGO_INREALM_BRIDGE_SECRET on the Imago API.
+      - key: INREALM_BRIDGE_SECRET
+        generateValue: true
