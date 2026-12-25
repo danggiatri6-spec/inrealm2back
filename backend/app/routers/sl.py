@@ -21,6 +21,7 @@ from ..security import hash_token, new_opaque_id, resolve_gateway
 from ..services.rate_limit import check_rate_scopes
 
 router = APIRouter(prefix="/api/v1/sl", tags=["secondlife"])
+public_router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
 
 def _normalize_region_corner(value: str) -> tuple[float, float, float] | str:
@@ -238,6 +239,103 @@ def list_region_scenes(
     db.add(gateway)
     db.commit()
     return {"region_name": region_name, "layers": layers}
+
+
+
+@public_router.get("/region-scenes")
+def list_public_region_scenes(
+    region_name: str = "",
+    region_corner: str = "",
+    db: Session = Depends(get_db),
+):
+    """Return enabled, published, unlisted or public InRealm Mode layers for a Region without requiring a gateway token."""
+    from ..config import ASSET_GRANT_TTL, PUBLIC_BASE_URL
+    from ..models import AssetGrant, RevisionAsset
+    from ..schemas import AssetGrantOut, RegionSceneLayerOut
+
+    candidates = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.enabled.is_(True))
+        .order_by(RegionBinding.id.asc())
+        .all()
+    )
+    requested_corner = _normalize_region_corner(region_corner)
+    layers: list[RegionSceneLayerOut] = []
+
+    for b in candidates:
+        b_name = b.region_name.strip()
+        b_corner = b.region_corner.strip()
+        if region_name.strip() and b_name and b_name.casefold() != region_name.strip().casefold():
+            continue
+        if region_corner.strip() and b_corner and _normalize_region_corner(b_corner) != requested_corner:
+            continue
+
+        scene = db.query(Scene).filter(Scene.id == b.scene_id).one_or_none()
+        if not scene or scene.status != "published" or scene.visibility not in {"unlisted", "public"}:
+            continue
+        if scene.current_revision < 1:
+            continue
+
+        rev = (
+            db.query(SceneRevision)
+            .filter(
+                SceneRevision.scene_id == scene.id,
+                SceneRevision.revision_number == scene.current_revision,
+            )
+            .one_or_none()
+        )
+        if not rev:
+            continue
+
+        links = db.query(RevisionAsset).filter(RevisionAsset.revision_id == rev.id).all()
+        assets: list[AssetGrantOut] = []
+        for link in links:
+            raw_grant = new_opaque_id("gr_", 20)
+            db.add(
+                AssetGrant(
+                    id=new_opaque_id("ag_"),
+                    grant_hash=hash_token(raw_grant),
+                    scene_id=scene.id,
+                    revision_number=scene.current_revision,
+                    asset_path=link.asset_path,
+                    sha256=link.sha256,
+                    gateway_id=b.gateway_id,
+                    expires_at=datetime.now(timezone.utc) + timedelta(seconds=ASSET_GRANT_TTL * 3),
+                )
+            )
+            assets.append(
+                AssetGrantOut(
+                    path=link.asset_path,
+                    sha256=link.sha256,
+                    url=f"{PUBLIC_BASE_URL}/api/v1/delivery/assets/{raw_grant}",
+                    media_type=link.media_type,
+                )
+            )
+
+        layers.append(
+            RegionSceneLayerOut(
+                binding_id=b.id,
+                scene_id=scene.id,
+                title=scene.title,
+                revision_number=scene.current_revision,
+                parcel_id=b.parcel_id,
+                anchor_position=[b.anchor_x, b.anchor_y, b.anchor_z],
+                placement_mode=b.placement_mode or "parcel_center",
+                offset=[b.offset_x or 0.0, b.offset_y or 0.0, b.offset_z or 0.0],
+                rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
+                elevation_mode=b.elevation_mode or "parcel_ground",
+                fixed_altitude_m=b.fixed_altitude_m,
+                hide_outside_parcel=b.hide_outside_parcel,
+                manifest=json.loads(rev.manifest_json),
+                assets=assets,
+            )
+        )
+
+    if layers:
+        db.commit()
+    return {"region_name": region_name, "layers": layers}
+
+
 
 
 
