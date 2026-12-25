@@ -272,6 +272,48 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             )
             self.assertEqual(stale_report.status_code, 409, stale_report.text)
 
+            # A retry receives a distinct execution credential. The old token
+            # must remain invalid even after the new attempt has been claimed.
+            retry_claim = self.client.post(
+                "/api/v1/sl/deployments/claim",
+                headers={"X-InRealm-Gateway": gw["token"]},
+            )
+            self.assertEqual(retry_claim.status_code, 200, retry_claim.text)
+            retry_claim_data = retry_claim.json()
+            self.assertEqual(retry_claim_data["deployment"]["id"], failed_id)
+            self.assertNotEqual(
+                retry_claim_data["claim_token"],
+                failed_claim_data["claim_token"],
+            )
+            old_worker_report = self.client.post(
+                f"/api/v1/sl/deployments/{failed_id}/progress",
+                headers={
+                    "X-InRealm-Gateway": gw["token"],
+                    "X-InRealm-Deployment-Claim": failed_claim_data["claim_token"],
+                },
+                json={
+                    "status": "parsing",
+                    "stage": "Old worker",
+                    "upload_progress": 30,
+                    "deploy_progress": 0,
+                },
+            )
+            self.assertEqual(old_worker_report.status_code, 409, old_worker_report.text)
+            new_worker_report = self.client.post(
+                f"/api/v1/sl/deployments/{failed_id}/progress",
+                headers={
+                    "X-InRealm-Gateway": gw["token"],
+                    "X-InRealm-Deployment-Claim": retry_claim_data["claim_token"],
+                },
+                json={
+                    "status": "parsing",
+                    "stage": "New worker",
+                    "upload_progress": 30,
+                    "deploy_progress": 0,
+                },
+            )
+            self.assertEqual(new_worker_report.status_code, 200, new_worker_report.text)
+
 
 if __name__ == "__main__":
     unittest.main()
