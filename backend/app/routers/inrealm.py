@@ -12,7 +12,7 @@ import os
 import re
 import uuid
 from urllib.parse import urlsplit
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -674,6 +674,62 @@ def _require_scene_rez_avatar(db: Session, identity: SLIdentity) -> None:
 class SceneAllowedAvatarCreate(BaseModel):
     avatar_name: str = Field(min_length=1, max_length=128)
     label: str = Field(default="", max_length=128)
+    price_linden_per_week_scene: int = Field(default=65, ge=0, le=1000000)
+    max_concurrent_scenes: int = Field(default=1, ge=1, le=1000)
+    paid_balance_linden: int = Field(default=0, ge=-1000000, le=10000000)
+    auto_bill_enabled: bool = True
+
+
+class SceneUserTopupRequest(BaseModel):
+    amount_linden: int = Field(gt=0, le=10000000)
+
+
+def _scene_user_to_dict(r: InRealmSceneAllowedAvatar) -> dict[str, Any]:
+    price = max(0, int(r.price_linden_per_week_scene or 0))
+    scenes = max(1, int(r.max_concurrent_scenes or 1))
+    weekly_cost = price * scenes
+    balance = int(r.paid_balance_linden or 0)
+    next_bill = (r.last_billed_at + timedelta(days=7)) if r.last_billed_at else None
+    if balance < 0:
+        status_label = "overdue"
+    elif weekly_cost > 0 and balance < weekly_cost:
+        status_label = "low_balance"
+    else:
+        status_label = "active"
+    return {
+        "avatar_name": r.avatar_name,
+        "label": r.label or "",
+        "source": "database",
+        "price_linden_per_week_scene": price,
+        "max_concurrent_scenes": scenes,
+        "weekly_cost_linden": weekly_cost,
+        "paid_balance_linden": balance,
+        "auto_bill_enabled": bool(r.auto_bill_enabled),
+        "last_billed_at": r.last_billed_at.isoformat() if r.last_billed_at else None,
+        "next_bill_at": next_bill.isoformat() if next_bill else None,
+        "billing_status": status_label,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+    }
+
+
+def _apply_due_billing_for_row(r: InRealmSceneAllowedAvatar, now: datetime) -> int:
+    """Deduct weekly fee if auto_bill_enabled and due (>=7 days since last_billed_at, or never billed).
+
+    Returns the amount deducted (0 if not due).
+    """
+    if not r.auto_bill_enabled:
+        return 0
+    weekly_cost = max(0, int(r.price_linden_per_week_scene or 0)) * max(1, int(r.max_concurrent_scenes or 1))
+    if weekly_cost <= 0:
+        return 0
+    last = r.last_billed_at
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    if last is not None and (now - last) < timedelta(days=7):
+        return 0
+    r.paid_balance_linden = int(r.paid_balance_linden or 0) - weekly_cost
+    r.last_billed_at = now
+    return weekly_cost
 
 
 @router.get("/owner/scene-users")
@@ -691,15 +747,7 @@ def owner_list_scene_users(
     env_avatars = sorted({_normalize_avatar_name(item) for item in env_raw.split(",") if _normalize_avatar_name(item)})
     return {
         "owner_id": owner_id,
-        "users": [
-            {
-                "avatar_name": r.avatar_name,
-                "label": r.label or "",
-                "source": "database",
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            }
-            for r in rows
-        ],
+        "users": [_scene_user_to_dict(r) for r in rows],
         "env_users": env_avatars,
     }
 
@@ -710,23 +758,75 @@ def owner_add_scene_user(
     owner_id: str = Depends(require_owner),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Add or update an SL avatar name in the database scene allowlist."""
+    """Add or update an SL avatar name and its L$/week billing settings in the database."""
     norm = _normalize_avatar_name(body.avatar_name)
     if not norm:
         raise HTTPException(status_code=422, detail="Avatar name cannot be empty")
     row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
     if row is None:
-        row = InRealmSceneAllowedAvatar(avatar_name=norm, label=(body.label or "").strip())
+        row = InRealmSceneAllowedAvatar(
+            avatar_name=norm,
+            label=(body.label or "").strip(),
+            price_linden_per_week_scene=body.price_linden_per_week_scene,
+            max_concurrent_scenes=body.max_concurrent_scenes,
+            paid_balance_linden=body.paid_balance_linden,
+            auto_bill_enabled=body.auto_bill_enabled,
+        )
         db.add(row)
     else:
         row.label = (body.label or "").strip()
+        row.price_linden_per_week_scene = body.price_linden_per_week_scene
+        row.max_concurrent_scenes = body.max_concurrent_scenes
+        row.paid_balance_linden = body.paid_balance_linden
+        row.auto_bill_enabled = body.auto_bill_enabled
     db.commit()
     db.refresh(row)
+    return _scene_user_to_dict(row)
+
+
+@router.post("/owner/scene-users/{avatar_name}/topup")
+def owner_topup_scene_user(
+    avatar_name: str,
+    body: SceneUserTopupRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Record a Linden Dollar (L$) payment for a scene user."""
+    norm = _normalize_avatar_name(avatar_name)
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scene user not found")
+    row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(body.amount_linden)
+    db.commit()
+    db.refresh(row)
+    return _scene_user_to_dict(row)
+
+
+@router.post("/owner/scene-users/run-billing")
+def owner_run_scene_user_billing(
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Run idempotent weekly auto-billing for all due scene users."""
+    now = datetime.now(timezone.utc)
+    rows = db.query(InRealmSceneAllowedAvatar).all()
+    charged: list[dict[str, Any]] = []
+    total_charged = 0
+    for r in rows:
+        amount = _apply_due_billing_for_row(r, now)
+        if amount > 0:
+            total_charged += amount
+            charged.append({
+                "avatar_name": r.avatar_name,
+                "amount_linden": amount,
+                "paid_balance_linden": r.paid_balance_linden,
+            })
+    if charged:
+        db.commit()
     return {
-        "avatar_name": row.avatar_name,
-        "label": row.label or "",
-        "source": "database",
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "charged_count": len(charged),
+        "total_charged_linden": total_charged,
+        "charged": charged,
     }
 
 
