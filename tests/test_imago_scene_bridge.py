@@ -31,19 +31,19 @@ def minimal_glb() -> bytes:
     )
 
 
-def signed_bridge_token(secret: str, *, jti: str, source_scene_id: str = "space-123") -> str:
+def signed_bridge_token(secret: str, *, jti: str, source_scene_id: str = "space-123", source_owner_id: str = "imago-user-123", role: str = "creator", scope: list[str] | None = None) -> str:
     now = int(time.time())
     claims = {
         "iss": "imago",
         "aud": "inrealm-scene-bridge",
         "sub": "imago-user-123",
-        "role": "creator",
-        "scope": ["scene:write"],
+        "role": role,
+        "scope": scope or ["scene:write"],
         "iat": now,
         "exp": now + 90,
         "jti": jti,
         "source_scene_id": source_scene_id,
-        "source_owner_id": "imago-user-123",
+        "source_owner_id": source_owner_id,
     }
     encoded = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
     signature = hmac.new(secret.encode(), encoded.encode("ascii"), hashlib.sha256).digest()
@@ -141,6 +141,55 @@ class ImagoSceneBridgeTests(unittest.TestCase):
             self.assertFalse(second.json()["created"])
             self.assertEqual(second.json()["sceneId"], first["sceneId"])
             self.assertEqual(second.json()["revisionNumber"], 2)
+
+    def test_creator_scene_list_is_scoped_to_its_imago_owner(self) -> None:
+        with self.Session() as db:
+            db.add_all([
+                Scene(
+                    id="scene-imago-own",
+                    owner_id="imago:imago-user-123",
+                    title="Own Imago Scene",
+                    description="",
+                    visibility="private",
+                    status="draft",
+                    current_revision=1,
+                ),
+                Scene(
+                    id="scene-imago-other",
+                    owner_id="imago:other-user",
+                    title="Other Imago Scene",
+                    description="",
+                    visibility="public",
+                    status="published",
+                    current_revision=2,
+                ),
+                Scene(
+                    id="scene-native",
+                    owner_id="native-owner",
+                    title="Native Scene",
+                    description="",
+                    visibility="public",
+                    status="published",
+                    current_revision=1,
+                ),
+            ])
+            db.commit()
+
+        token = signed_bridge_token(
+            self.secret,
+            jti="list-own-scenes",
+            source_scene_id="*",
+            source_owner_id="imago-user-123",
+            scope=["scene:read"],
+        )
+        with patch("backend.app.routers.imago_bridge.IMAGO_BRIDGE_SECRET", self.secret):
+            response = self.client.get(
+                "/api/v1/integrations/imago/scenes",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["count"], 1)
+        self.assertEqual(response.json()["scenes"][0]["id"], "scene-imago-own")
 
     def test_token_cannot_export_a_different_source_scene(self) -> None:
         metadata = {
