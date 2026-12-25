@@ -366,3 +366,54 @@ class AgentDeploymentClaimOut(BaseModel):
     glb_download_url: str | None
     glb_sha256: str | None
     manifest: dict[str, Any]
+
+
+class StreamSessionCreate(BaseModel):
+    from typing import Literal
+    quality_preset: Literal["480p24", "540p30", "720p30"] = "480p24"
+    max_watchers: int | None = Field(default=None, ge=1, le=4)
+    allow_control: bool = False
+
+
+class StreamControlToggle(BaseModel):
+    allow_control: bool
+
+
+class StreamSessionOut(BaseModel):
+    id: str
+    status: str
+    quality_preset: str
+    max_watchers: int
+    connected_watchers: int
+    allow_control: bool = False
+    created_at: datetime
+    activated_at: datetime | None
+    ended_at: datetime | None
+    expires_at: datetime
+    viewers_revoked_at: datetime | None
+
+
+class StreamSessionCreated(StreamSessionOut):
+    publisher_token: str
+
+
+class StreamViewTicketOut(BaseModel):
+    ticket: str
+    expires_at: datetime
+    watch_url: str
+
+
+class StreamRevokeOut(BaseModel):
+    session_id: str
+    revoked_at: datetime
+
+
+class StreamRedeemOut(BaseModel):
+    session_id: str
+    status: str
+    quality_preset: str
+    view_credential: str
+    credential_expires_at: datetime
+    signaling_url: str
+    ice_servers: list[dict[str, Any]]
+    allow_control: bool = False
