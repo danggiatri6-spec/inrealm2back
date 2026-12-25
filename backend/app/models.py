@@ -362,3 +362,56 @@ class InRealmSceneAllowedAvatar(Base):
     auto_bill_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     last_billed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StreamSession(Base):
+    """A PC Viewer -> phone WebRTC stream owned by an InRealm owner.
+
+    One owner/avatar may have multiple independent sessions. Raw publisher
+    tokens are never stored; only their SHA-256 hashes are persisted.
+    """
+
+    __tablename__ = "stream_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True)
+    publisher_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    quality_preset: Mapped[str] = mapped_column(String(16), default="480p24")
+    max_watchers: Mapped[int] = mapped_column(Integer, default=1)
+    allow_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    viewers_revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_publisher_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class StreamViewTicket(Base):
+    """Single-use, short-lived ticket redeemed by a phone watch page."""
+
+    __tablename__ = "stream_view_tickets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("stream_sessions.id"), index=True)
+    ticket_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    redeemed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class StreamViewCredential(Base):
+    """Short-lived, individually revocable credential for a phone watcher."""
+
+    __tablename__ = "stream_view_credentials"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("stream_sessions.id"), index=True)
+    ticket_id: Mapped[str | None] = mapped_column(ForeignKey("stream_view_tickets.id"), nullable=True)
+    credential_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
