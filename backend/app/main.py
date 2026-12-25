@@ -67,7 +67,6 @@ def _openapi_with_auth_schemes() -> dict:
                 "type": "apiKey",
                 "in": "header",
                 "name": "X-InRealm-Gateway",
-        "X-InRealm-Stream-Publisher",
                 "description": "SL region gateway credential.",
             },
         }
