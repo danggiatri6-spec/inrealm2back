@@ -957,7 +957,7 @@ def list_rezzable_scenes(
     authorized = _avatar_is_authorized_for_scenes(db, identity)
     items = []
     if authorized:
-        scenes = db.query(Scene).filter(Scene.status == "published").order_by(Scene.updated_at.desc()).all()
+        scenes = db.query(Scene).filter(Scene.status == "published", Scene.visibility == "public").order_by(Scene.updated_at.desc()).all()
         for s in scenes:
             active = (
                 db.query(RegionBinding)
@@ -992,6 +992,8 @@ def rez_scene_for_avatar(
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")
+    if scene.visibility == "private":
+        raise HTTPException(status_code=403, detail="Private scenes cannot be rezzed through the avatar scene catalog")
 
     target_region = body.region_name.strip()
     target_parcel = body.parcel_uuid.strip()
