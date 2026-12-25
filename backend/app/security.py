@@ -47,8 +47,9 @@ def require_owner(
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing owner credentials")
 
-    # Compatibility only for local development; production never accepts a shared static key.
-    if APP_ENV != "production" and OWNER_API_KEY and hmac.compare_digest(token, OWNER_API_KEY):
+    # Allow the configured INREALM_OWNER_API_KEY as local-owner (single-admin mode).
+    # In production, OWNER_API_KEY has no default and is only active when explicitly set.
+    if OWNER_API_KEY and hmac.compare_digest(token, OWNER_API_KEY):
         return "local-owner"
 
     credential = (
