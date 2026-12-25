@@ -33,4 +33,4 @@ EXPOSE 8000
 # trusted peers only. Behind Docker's bridge network the proxy connection arrives
 # from the bridge gateway, so set FORWARDED_ALLOW_IPS accordingly if client IPs
 # must be trusted (the API itself builds public URLs from INREALM_PUBLIC_BASE_URL).
-CMD ["sh", "-c", "exec uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]
+CMD ["sh", "-c", "python -m alembic upgrade head && exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

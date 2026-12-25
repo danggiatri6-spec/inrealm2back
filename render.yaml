@@ -8,7 +8,6 @@ services:
     autoDeploy: true
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
-    dockerCommand: sh -c "python -m alembic upgrade head && exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"
     envVars:
       - key: INREALM_ENV
         value: production
