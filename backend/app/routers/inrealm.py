@@ -28,6 +28,7 @@ from ..models import (
     InRealmSceneAllowedAvatar,
     InRealmSLInventoryItem,
     RegionBinding,
+    RegionOwnerGrant,
     Scene,
 )
 from ..security import SLIdentity, hash_token, require_owner, require_sl_avatar, new_opaque_id
@@ -48,17 +49,45 @@ def _normalize_avatar_uuid(value: str) -> str:
         raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
 
 
-def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess:
+def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | None:
+    return db.query(RegionBinding).filter(
+        RegionBinding.parcel_id == parcel_uuid,
+        RegionBinding.enabled.is_(True),
+    ).one_or_none()
+
+
+def _has_region_owner_grant(
+    db: Session,
+    identity: SLIdentity,
+    binding: RegionBinding | None,
+) -> bool:
+    if binding is None or not binding.region_name:
+        return False
+    grant = db.query(RegionOwnerGrant).filter(
+        RegionOwnerGrant.avatar_uuid == identity.avatar_uuid,
+        RegionOwnerGrant.region_name == binding.region_name,
+        RegionOwnerGrant.region_corner == (binding.region_corner or "").strip(),
+        RegionOwnerGrant.enabled.is_(True),
+    ).one_or_none()
+    return grant is not None
+
+
+def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess | None:
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel_uuid,
         InRealmParcelAccess.enabled.is_(True),
     ).one_or_none()
-    if access is None:
-        raise HTTPException(status_code=403, detail="Parcel build access is not configured")
-    builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
-    if identity.avatar_uuid != access.parcel_owner_avatar_uuid and identity.avatar_uuid not in builders:
-        raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
-    return access
+    if access is not None:
+        builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
+        if identity.avatar_uuid == access.parcel_owner_avatar_uuid or identity.avatar_uuid in builders:
+            return access
+
+    # Region Owner authority is scoped to a live RegionBinding and its exact
+    # region name/corner. It never comes from client-supplied region headers.
+    binding = _active_parcel_binding(db, parcel_uuid)
+    if _has_region_owner_grant(db, identity, binding):
+        return access
+    raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
 
 
 @router.get("/parcels/{parcel_uuid}/build-permission")
@@ -77,29 +106,20 @@ def get_parcel_build_permission(
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel,
     ).one_or_none()
-    if access is None:
-        # A live InRealm RegionBinding also makes this a managed parcel. If its
-        # explicit ACL is missing, the Viewer must not mistake it for ordinary
-        # unmanaged SL land and expose Creator mode.
-        binding = db.query(RegionBinding).filter(
-            RegionBinding.parcel_id == parcel,
-            RegionBinding.enabled.is_(True),
-        ).one_or_none()
-        return {
-            "parcelUuid": parcel,
-            "managed": binding is not None,
-            "canBuild": False,
-        }
-
-    builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
-    can_build = bool(
-        access.enabled
-        and (
-            identity.avatar_uuid == access.parcel_owner_avatar_uuid
-            or identity.avatar_uuid in builders
-        )
-    )
-    return {"parcelUuid": parcel, "managed": True, "canBuild": can_build}
+    binding = _active_parcel_binding(db, parcel)
+    region_owner = _has_region_owner_grant(db, identity, binding)
+    parcel_owner = bool(access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
+    builder = bool(access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
+    can_build = bool(region_owner or parcel_owner or builder)
+    managed = bool(access is not None or binding is not None)
+    role = "region_owner" if region_owner else "parcel_owner" if parcel_owner else "builder" if builder else "player"
+    return {
+        "parcelUuid": parcel,
+        "managed": managed,
+        "canBuild": can_build,
+        "role": role,
+        "scope": "region" if region_owner else "parcel" if parcel_owner or builder else "none",
+    }
 @router.put("/owner/parcels/{parcel_uuid}/access")
 def set_parcel_access(
     parcel_uuid: str,
