@@ -39,6 +39,20 @@ But the current mainline already uses revision `0012_scene_allowed_avatars` with
 4. Run `alembic heads`, `alembic history`, upgrade-from-current-main tests, and full backend pytest in CI.
 5. Verify expiry sweeper and Redis multi-instance signaling under PostgreSQL/Redis before calling this ready.
 
-## Status
+## Port status (updated 2026-12-25)
 
-This is an audit/porting note only. No source feature branch commits were merged or cherry-picked. The new clean branch is intentionally based on main and currently contains this note; stream implementation is not yet ported into it.
+The stream-specific implementation has now been ported onto the clean mainline branch without merging or cherry-picking the diverged source branch:
+
+- Added `StreamSession`, `StreamViewTicket`, and `StreamViewCredential` ORM models.
+- Added `0013_stream_sessions_mainline`, chained from the current `0012_scene_allowed_avatars` head. The migration does not include the unrelated viewer-session/nonce changes.
+- Added stream REST and WebSocket routes, Redis signaling service, expiry sweeper, runtime settings, schemas, OpenAPI auth documentation, CORS header, and application lifecycle hooks.
+- Added unit coverage for atomic Redis watcher admission and for multiple independent sessions owned by the same owner.
+- Added a dedicated GitHub Actions workflow and opened Draft PR #3.
+
+A safety review found that the source Redis watcher admission path fell back to non-atomic Redis commands after Lua failure. The clean port now fails closed instead, preventing concurrent workers from exceeding the configured watcher limit.
+
+Validation:
+- Initial CI run #1 completed successfully for the Redis admission tests before the persistence test and final OpenAPI/CORS corrections were added.
+- A fresh PR validation run is queued for the current head and must pass before this port is considered backend-validated.
+- Alembic upgrade from the current mainline database, full API tests, Redis multi-instance behavior, PostgreSQL execution, and mobile/Viewer end-to-end playback remain unverified.
+- The PR remains Draft; no merge or deployment has been performed.
