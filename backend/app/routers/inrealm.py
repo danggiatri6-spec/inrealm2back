@@ -30,6 +30,7 @@ from ..models import (
     RegionBinding,
     RegionOwnerGrant,
     Scene,
+    SceneAvatarGrant,
 )
 from ..security import SLIdentity, hash_token, require_owner, require_sl_avatar, new_opaque_id
 
@@ -992,8 +993,17 @@ def rez_scene_for_avatar(
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")
-    if scene.visibility == "private":
-        raise HTTPException(status_code=403, detail="Private scenes cannot be rezzed through the avatar scene catalog")
+    if scene.visibility in {"private", "unlisted"}:
+        grant = db.query(SceneAvatarGrant).filter(
+            SceneAvatarGrant.scene_id == scene.id,
+            SceneAvatarGrant.avatar_uuid == identity.avatar_uuid,
+            SceneAvatarGrant.enabled.is_(True),
+        ).one_or_none()
+        if grant is None:
+            raise HTTPException(
+                status_code=403,
+                detail="This non-public scene requires an active scene-specific avatar grant",
+            )
 
     target_region = body.region_name.strip()
     target_parcel = body.parcel_uuid.strip()
