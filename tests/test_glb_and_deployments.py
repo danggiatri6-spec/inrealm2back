@@ -160,6 +160,71 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             self.assertEqual(prog.json()["status"], "completed")
             self.assertEqual(prog.json()["sl_object_count"], 4)
 
+            # Terminal jobs cannot be retried or overwritten by a late Agent.
+            retry_completed = self.client.post(
+                f"/api/v1/deployments/{dep_id}/retry",
+                headers=self.owner_headers,
+            )
+            self.assertEqual(retry_completed.status_code, 409, retry_completed.text)
+            late_progress = self.client.post(
+                f"/api/v1/sl/deployments/{dep_id}/progress",
+                headers={"X-InRealm-Gateway": gw["token"]},
+                json={
+                    "status": "downloading",
+                    "stage": "Late update",
+                    "upload_progress": 100,
+                    "deploy_progress": 100,
+                },
+            )
+            self.assertEqual(late_progress.status_code, 409, late_progress.text)
+
+            # Failed jobs may be retried, but queued jobs reject reports until
+            # a fresh claim has moved them back into an active state.
+            failed_dep = self.client.post(
+                "/api/v1/deployments",
+                headers=self.owner_headers,
+                json={"scene_id": scene_id, "gateway_id": gw["id"]},
+            )
+            self.assertEqual(failed_dep.status_code, 201, failed_dep.text)
+            failed_id = failed_dep.json()["id"]
+            failed_claim = self.client.post(
+                "/api/v1/sl/deployments/claim",
+                headers={"X-InRealm-Gateway": gw["token"]},
+            )
+            self.assertEqual(failed_claim.status_code, 200, failed_claim.text)
+            self.assertEqual(failed_claim.json()["deployment"]["id"], failed_id)
+            failed_report = self.client.post(
+                f"/api/v1/sl/deployments/{failed_id}/progress",
+                headers={"X-InRealm-Gateway": gw["token"]},
+                json={
+                    "status": "failed",
+                    "stage": "Simulated failure",
+                    "upload_progress": 25,
+                    "deploy_progress": 0,
+                    "error_message": "test failure",
+                },
+            )
+            self.assertEqual(failed_report.status_code, 200, failed_report.text)
+            self.assertEqual(failed_report.json()["status"], "failed")
+
+            retried = self.client.post(
+                f"/api/v1/deployments/{failed_id}/retry",
+                headers=self.owner_headers,
+            )
+            self.assertEqual(retried.status_code, 200, retried.text)
+            self.assertEqual(retried.json()["status"], "queued")
+            stale_report = self.client.post(
+                f"/api/v1/sl/deployments/{failed_id}/progress",
+                headers={"X-InRealm-Gateway": gw["token"]},
+                json={
+                    "status": "parsing",
+                    "stage": "Stale worker report",
+                    "upload_progress": 30,
+                    "deploy_progress": 0,
+                },
+            )
+            self.assertEqual(stale_report.status_code, 409, stale_report.text)
+
 
 if __name__ == "__main__":
     unittest.main()
