@@ -11,48 +11,39 @@ Date: 2026-12-25
 
 The source branch is diverged (25 commits ahead, 12 behind) and its compare includes unrelated scene access, identity hardening, billing, parcel/inventory, and rezzer changes. Do not merge or cherry-pick the source branch wholesale.
 
-## Stream-specific code to port
-
-- `backend/app/routers/streams.py`
-- `backend/app/services/stream_signaling.py`
-- `backend/app/services/stream_lifecycle.py`
-- stream session/ticket/credential models and schemas, but merge only the fields/types needed for stream gateway
-- stream config variables and production validation
-- FastAPI startup/shutdown sweeper integration
-- stream gateway tests and stream-only CI workflow
-- stream API contract docs
-
 ## Migration collision / dependency finding
 
-Source stream migrations currently form:
-- `0011_stream_sessions` -> `0010_inrealm_parcel_access`
-- `0012_stream_control` -> `0011_stream_sessions`
-- `0013_viewer_sessions` -> `0012_stream_control`
+The source stream migration chain reused revision IDs that conflict with the current mainline history. The current mainline already uses `0012_scene_allowed_avatars` after `0010_inrealm_parcel_access`. The source `0013_viewer_sessions` also drops `inrealm_sl_request_nonces`, an unrelated authentication/security table.
 
-But the current mainline already uses revision `0012_scene_allowed_avatars` with down_revision `0010_inrealm_parcel_access`. This makes the stream migration IDs and chain unsafe to transplant unchanged: two branches would share a revision number and produce multiple heads. The source `0013_viewer_sessions` also drops `inrealm_sl_request_nonces`, which is an unrelated authentication/security migration and must not be bundled into the stream feature without a separate reviewed decision.
-
-## Clean-mainline migration plan
-
-1. Keep the current mainline migration intact.
-2. Add stream migrations with unique IDs after the current mainline head, e.g. `0013_stream_sessions_mainline` and `0014_stream_control_mainline` (confirm the actual latest Alembic head before finalizing names).
-3. Port stream models without importing the feature branch's unrelated viewer-session authentication changes.
-4. Run `alembic heads`, `alembic history`, upgrade-from-current-main tests, and full backend pytest in CI.
-5. Verify expiry sweeper and Redis multi-instance signaling under PostgreSQL/Redis before calling this ready.
+The clean port therefore keeps the mainline history intact and adds `0013_stream_sessions_mainline` after `0012_scene_allowed_avatars`. It adds only stream session, ticket, and credential tables; it does not include the unrelated viewer-session/nonce changes.
 
 ## Port status (updated 2026-12-25)
 
-The stream-specific implementation has now been ported onto the clean mainline branch without merging or cherry-picking the diverged source branch:
+The stream-specific implementation has been ported onto the clean mainline branch without merging or cherry-picking the diverged source branch:
 
 - Added `StreamSession`, `StreamViewTicket`, and `StreamViewCredential` ORM models.
-- Added `0013_stream_sessions_mainline`, chained from the current `0012_scene_allowed_avatars` head. The migration does not include the unrelated viewer-session/nonce changes.
-- Added stream REST and WebSocket routes, Redis signaling service, expiry sweeper, runtime settings, schemas, OpenAPI auth documentation, CORS header, and application lifecycle hooks.
-- Added unit coverage for atomic Redis watcher admission and for multiple independent sessions owned by the same owner.
+- Added `0013_stream_sessions_mainline`, chained from `0012_scene_allowed_avatars`.
+- Added stream REST and WebSocket routes, Redis signaling service, expiry sweeper, runtime settings, schemas, OpenAPI auth documentation, CORS publisher header, and application lifecycle hooks.
+- Added unit coverage for atomic Redis watcher admission, fail-closed behavior when Redis Lua admission fails, multiple independent sessions per owner, and API/OpenAPI/CORS registration.
 - Added a dedicated GitHub Actions workflow and opened Draft PR #3.
 
 A safety review found that the source Redis watcher admission path fell back to non-atomic Redis commands after Lua failure. The clean port now fails closed instead, preventing concurrent workers from exceeding the configured watcher limit.
 
-Validation:
-- Initial CI run #1 completed successfully for the Redis admission tests before the persistence test and final OpenAPI/CORS corrections were added.
-- A fresh PR validation run is queued for the current head and must pass before this port is considered backend-validated.
-- Alembic upgrade from the current mainline database, full API tests, Redis multi-instance behavior, PostgreSQL execution, and mobile/Viewer end-to-end playback remain unverified.
-- The PR remains Draft; no merge or deployment has been performed.
+## Validation
+
+Latest validated commit: `e276057ac992ca9caab76ed92208ed95a4aa7b35`.
+
+- GitHub Actions run [#51782445119](https://github.com/danggiatri6-spec/inrealm2back/actions/runs/51782445119): **success**.
+- Stream unit test suite: passed.
+- Full Alembic chain `alembic upgrade head` against a fresh SQLite database: passed.
+- `alembic current` after upgrade: passed; the migration reached the configured head.
+- CI now triggers for changes under `backend/**`, `alembic/**`, `alembic.ini`, and the workflow itself.
+
+Still not validated:
+
+- PostgreSQL-specific migration execution against the production database engine.
+- Redis multi-instance signaling, expiry/revoke races, and real Redis integration.
+- Full backend regression suite outside the stream-focused tests.
+- Viewer-side capture/Sidecar implementation, public TURN connectivity, and real mobile WebRTC playback.
+
+The PR remains Draft; no merge or deployment has been performed.
