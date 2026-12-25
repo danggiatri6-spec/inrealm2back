@@ -21,10 +21,16 @@ if APP_ENV != "production" and not OWNER_API_KEY:
 
 INREALM_VIEWER_SECRET = os.getenv("INREALM_VIEWER_SECRET")
 INREALM_CHECKOUT_SECRET = os.getenv("INREALM_CHECKOUT_SECRET")
+IMAGO_BRIDGE_SECRET = os.getenv("INREALM_BRIDGE_SECRET")
 if APP_ENV == "production" and not INREALM_VIEWER_SECRET:
     raise RuntimeError("INREALM_VIEWER_SECRET must be set in production")
 if APP_ENV == "production" and len(INREALM_VIEWER_SECRET) < 32:
     raise RuntimeError("INREALM_VIEWER_SECRET must contain at least 32 characters")
+if APP_ENV == "production" and not IMAGO_BRIDGE_SECRET:
+    raise RuntimeError("INREALM_BRIDGE_SECRET must be set in production")
+if APP_ENV == "production" and IMAGO_BRIDGE_SECRET and len(IMAGO_BRIDGE_SECRET) < 32:
+    raise RuntimeError("INREALM_BRIDGE_SECRET must contain at least 32 characters")
+
 if APP_ENV == "production" and not INREALM_CHECKOUT_SECRET:
     raise RuntimeError("INREALM_CHECKOUT_SECRET must be set in production")
 if APP_ENV == "production" and len(INREALM_CHECKOUT_SECRET) < 32:
