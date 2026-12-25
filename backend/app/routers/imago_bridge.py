@@ -42,6 +42,7 @@ class ImagoExportIdentity:
     source_scene_id: str
     source_owner_id: str
     token_id: str
+    scopes: frozenset[str]
 
 
 def _decode_claims(authorization: str | None) -> dict[str, Any]:
@@ -68,7 +69,7 @@ def _decode_claims(authorization: str | None) -> dict[str, Any]:
         or claims.get("aud") != "inrealm-scene-bridge"
         or claims.get("role") not in {"creator", "admin"}
         or not isinstance(claims.get("scope"), list)
-        or "scene:write" not in claims["scope"]
+        or not any(scope in {"scene:read", "scene:write"} for scope in claims["scope"])
         or not isinstance(claims.get("iat"), int)
         or not isinstance(claims.get("exp"), int)
         or claims["iat"] > now + 30
@@ -110,7 +111,38 @@ def require_imago_export_identity(
         source_scene_id=claims["source_scene_id"],
         source_owner_id=claims["source_owner_id"],
         token_id=claims["jti"],
+        scopes=frozenset(claims["scope"]),
     )
+
+
+@router.get("/scenes")
+def list_imago_scenes(
+    identity: ImagoExportIdentity = Depends(require_imago_export_identity),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if "scene:read" not in identity.scopes:
+        raise HTTPException(status_code=403, detail="Scene read scope required")
+    query = db.query(Scene).filter(Scene.owner_id.like("imago:%"))
+    if identity.source_owner_id != "*":
+        query = query.filter(Scene.owner_id == f"imago:{identity.source_owner_id}")
+    rows = query.order_by(Scene.updated_at.desc()).limit(500).all()
+    return {
+        "scenes": [
+            {
+                "id": row.id,
+                "ownerId": row.owner_id,
+                "title": row.title,
+                "description": row.description,
+                "visibility": row.visibility,
+                "status": row.status,
+                "currentRevision": row.current_revision,
+                "sourceSceneId": row.source_scene_id,
+                "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
+            }
+            for row in rows
+        ],
+        "count": len(rows),
+    }
 
 
 def _scene_pack_manifest(
@@ -152,6 +184,8 @@ async def save_imago_scene(
     identity: ImagoExportIdentity = Depends(require_imago_export_identity),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if "scene:write" not in identity.scopes:
+        raise HTTPException(status_code=403, detail="Scene write scope required")
     if len(metadata_json.encode("utf-8")) > MAX_METADATA_BYTES:
         raise HTTPException(status_code=413, detail="Imago scene metadata exceeds 1 MiB")
     try:
