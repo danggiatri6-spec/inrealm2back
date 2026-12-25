@@ -72,5 +72,69 @@ class RedisWatcherAdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.non_atomic_calls, 0)
 
 
+
+class PublisherLeaseRedis:
+    def __init__(self, *, fail_eval: bool = False) -> None:
+        self.fail_eval = fail_eval
+        self.eval_calls: list[tuple] = []
+        self.get_calls = 0
+        self.delete_calls = 0
+        self.pexpire_calls = 0
+
+    async def eval(self, *args):
+        self.eval_calls.append(args)
+        if self.fail_eval:
+            raise RuntimeError("EVAL unavailable")
+        return 1
+
+    async def get(self, *args):
+        self.get_calls += 1
+        return "worker-old"
+
+    async def delete(self, *args):
+        self.delete_calls += 1
+
+    async def pexpire(self, *args):
+        self.pexpire_calls += 1
+
+
+class RedisPublisherLeaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_publisher_touch_uses_atomic_compare_and_expire(self) -> None:
+        client = PublisherLeaseRedis()
+        bus = RedisSignalingBus(client)
+
+        await bus.publisher_touch("session-a", "worker-old", 5000)
+
+        self.assertEqual(len(client.eval_calls), 1)
+        self.assertIn("PEXPIRE", client.eval_calls[0][0])
+        self.assertEqual(client.get_calls, 0)
+        self.assertEqual(client.pexpire_calls, 0)
+
+    async def test_publisher_clear_uses_atomic_compare_and_delete(self) -> None:
+        client = PublisherLeaseRedis()
+        bus = RedisSignalingBus(client)
+
+        await bus.publisher_clear("session-a", "worker-old")
+
+        self.assertEqual(len(client.eval_calls), 1)
+        self.assertIn("DEL", client.eval_calls[0][0])
+        self.assertEqual(client.get_calls, 0)
+        self.assertEqual(client.delete_calls, 0)
+
+    async def test_publisher_lease_eval_failure_does_not_use_racy_fallback(self) -> None:
+        client = PublisherLeaseRedis(fail_eval=True)
+        bus = RedisSignalingBus(client)
+
+        await bus.publisher_clear("session-a", "worker-old")
+        await bus.publisher_touch("session-a", "worker-old", 5000)
+
+        self.assertEqual(len(client.eval_calls), 2)
+        self.assertEqual(client.get_calls, 0)
+        self.assertEqual(client.delete_calls, 0)
+        self.assertEqual(client.pexpire_calls, 0)
+
+
+
+
 if __name__ == "__main__":
     unittest.main()
