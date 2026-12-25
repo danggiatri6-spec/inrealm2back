@@ -1075,6 +1075,15 @@ def rez_scene_for_avatar(
     }
 
 
+class SaveScenePlacementRequest(BaseModel):
+    region_name: str = Field(default="", max_length=128)
+    anchor_x: float | None = None
+    anchor_y: float | None = None
+    anchor_z: float | None = None
+    rotation_yaw_deg: float | None = None
+    audio_stream_url: str | None = Field(default=None, max_length=1024)
+    env_settings: dict[str, Any] | None = None
+
 @router.post("/scenes/{scene_id}/placement")
 def save_scene_placement_and_env(
     scene_id: str,
