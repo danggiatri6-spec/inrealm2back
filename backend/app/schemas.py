@@ -416,3 +416,38 @@ class StreamRedeemOut(BaseModel):
     signaling_url: str
     ice_servers: list[dict[str, Any]]
     allow_control: bool = False
+
+
+class ViewerSessionCreate(BaseModel):
+    avatar_uuid: str = Field(min_length=36, max_length=36)
+    username: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=160)
+    attestation_ref: str = Field(default="", max_length=160)
+    ttl_seconds: int | None = None
+
+
+class ViewerSessionOut(BaseModel):
+    session_id: str
+    avatar_uuid: str
+    username: str
+    label: str
+    attestation_ref: str
+    created_at: datetime
+    expires_at: datetime
+    revoked: bool
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+
+
+class ViewerSessionCreated(ViewerSessionOut):
+    session_token: str
+
+
+class ViewerSessionListOut(BaseModel):
+    sessions: list[ViewerSessionOut]
+
+
+class ViewerSessionRevokeOut(BaseModel):
+    session_id: str
+    revoked: bool
+    revoked_at: datetime
