@@ -20,8 +20,15 @@ from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET
 from ..database import get_db
-from ..models import InRealmParcelAccess, InRealmParcelInstance, InRealmSLInventoryItem
-from ..security import SLIdentity, require_owner, require_sl_avatar, new_opaque_id
+from ..models import (
+    GatewayCredential,
+    InRealmParcelAccess,
+    InRealmParcelInstance,
+    InRealmSLInventoryItem,
+    RegionBinding,
+    Scene,
+)
+from ..security import SLIdentity, hash_token, require_owner, require_sl_avatar, new_opaque_id
 
 router = APIRouter(prefix="/api/v1/inrealm", tags=["inrealm-sl"])
 
@@ -565,3 +572,176 @@ def delete_owned_item_instances(
         item.deployed_count = max(0, item.deployed_count - count)
     db.commit()
     return {"deleted": count}
+
+
+class RezSceneRequest(BaseModel):
+    region_name: str = Field(min_length=1, max_length=128)
+    parcel_uuid: str = Field(default="", max_length=128)
+    region_corner: str = Field(default="", max_length=128)
+    anchor_x: float = 0.0
+    anchor_y: float = 0.0
+    anchor_z: float = 0.0
+    placement_mode: str = Field(default="parcel_center", max_length=32)
+    rotation_yaw_deg: float = 0.0
+    elevation_mode: str = Field(default="parcel_ground", max_length=32)
+    fixed_altitude_m: float | None = None
+    hide_outside_parcel: bool = True
+
+
+def _avatar_gateway_id(db: Session, identity: SLIdentity) -> str:
+    """Resolve or auto-provision an internal gateway row for the avatar so users never enter tokens."""
+    owner_key = f"avatar:{identity.avatar_uuid}"
+    existing = (
+        db.query(GatewayCredential)
+        .filter(GatewayCredential.owner_id == owner_key, GatewayCredential.revoked.is_(False))
+        .order_by(GatewayCredential.created_at.asc())
+        .first()
+    )
+    if existing is not None:
+        return existing.id
+    gw_id = f"gw_av_{hashlib.sha256(identity.avatar_uuid.encode('utf-8')).hexdigest()[:16]}"
+    by_id = db.query(GatewayCredential).filter(GatewayCredential.id == gw_id).one_or_none()
+    if by_id is not None:
+        return by_id.id
+    placeholder_hash = hash_token(f"avatar-auto:{identity.avatar_uuid}:{new_opaque_id('gw_')}")
+    gw = GatewayCredential(
+        id=gw_id,
+        owner_id=owner_key,
+        token_hash=placeholder_hash,
+        label=f"Avatar: {identity.avatar_name or identity.avatar_uuid}",
+        revoked=False,
+    )
+    db.add(gw)
+    db.flush()
+    return gw.id
+
+
+def _binding_summary(b: RegionBinding) -> dict[str, Any]:
+    return {
+        "id": b.id,
+        "gateway_id": b.gateway_id,
+        "scene_id": b.scene_id,
+        "region_name": b.region_name,
+        "region_corner": b.region_corner,
+        "parcel_id": b.parcel_id,
+        "anchor_x": b.anchor_x,
+        "anchor_y": b.anchor_y,
+        "anchor_z": b.anchor_z,
+        "placement_mode": b.placement_mode or "parcel_center",
+        "rotation_yaw_deg": b.rotation_yaw_deg or 0.0,
+        "elevation_mode": b.elevation_mode or "parcel_ground",
+        "fixed_altitude_m": b.fixed_altitude_m,
+        "hide_outside_parcel": bool(b.hide_outside_parcel),
+        "enabled": bool(b.enabled),
+    }
+
+
+@router.get("/scenes")
+def list_rezzable_scenes(
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List scenes this avatar can rez, including any currently active parcel binding (no token input)."""
+    scenes = db.query(Scene).filter(Scene.status == "published").order_by(Scene.updated_at.desc()).all()
+    items = []
+    for s in scenes:
+        active = (
+            db.query(RegionBinding)
+            .filter(RegionBinding.scene_id == s.id, RegionBinding.enabled.is_(True))
+            .order_by(RegionBinding.id.desc())
+            .first()
+        )
+        items.append({
+            "scene_id": s.id,
+            "title": s.title,
+            "description": s.description,
+            "current_revision": s.current_revision,
+            "active_binding": _binding_summary(active) if active else None,
+        })
+    return {
+        "avatar_uuid": identity.avatar_uuid,
+        "avatar_name": identity.avatar_name,
+        "scenes": items,
+    }
+
+
+@router.post("/scenes/{scene_id}/rez")
+def rez_scene_for_avatar(
+    scene_id: str,
+    body: RezSceneRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found or not published")
+
+    target_region = body.region_name.strip()
+    target_parcel = body.parcel_uuid.strip()
+    if target_parcel:
+        target_parcel = _parcel_uuid(target_parcel)
+        _require_parcel_build_access(db, target_parcel, identity)
+
+    gw_id = _avatar_gateway_id(db, identity)
+
+    # Atomically disable any previous active binding for this scene on a different region/parcel.
+    existing_rows = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id).all()
+    unbound: list[dict[str, Any]] = []
+    target_row: RegionBinding | None = None
+    for row in existing_rows:
+        same_target = (
+            (row.region_name or "").strip().lower() == target_region.lower()
+            and (row.parcel_id or "").strip().lower() == target_parcel.lower()
+        )
+        if same_target:
+            target_row = row
+        elif row.enabled:
+            row.enabled = False
+            unbound.append({
+                "id": row.id,
+                "region_name": row.region_name,
+                "parcel_id": row.parcel_id,
+            })
+
+    if target_row is None:
+        target_row = RegionBinding(
+            gateway_id=gw_id,
+            scene_id=scene.id,
+            region_name=target_region,
+            region_corner=body.region_corner.strip(),
+            parcel_id=target_parcel,
+            anchor_x=body.anchor_x,
+            anchor_y=body.anchor_y,
+            anchor_z=body.anchor_z,
+            placement_mode=body.placement_mode,
+            rotation_yaw_deg=body.rotation_yaw_deg,
+            elevation_mode=body.elevation_mode,
+            fixed_altitude_m=body.fixed_altitude_m,
+            hide_outside_parcel=body.hide_outside_parcel,
+            enabled=True,
+        )
+        db.add(target_row)
+    else:
+        target_row.gateway_id = gw_id
+        target_row.region_corner = body.region_corner.strip()
+        target_row.anchor_x = body.anchor_x
+        target_row.anchor_y = body.anchor_y
+        target_row.anchor_z = body.anchor_z
+        target_row.placement_mode = body.placement_mode
+        target_row.rotation_yaw_deg = body.rotation_yaw_deg
+        target_row.elevation_mode = body.elevation_mode
+        target_row.fixed_altitude_m = body.fixed_altitude_m
+        target_row.hide_outside_parcel = body.hide_outside_parcel
+        target_row.enabled = True
+
+    db.commit()
+    db.refresh(target_row)
+    return {
+        "scene_id": scene.id,
+        "scene_title": scene.title,
+        "avatar_name": identity.avatar_name,
+        "avatar_uuid": identity.avatar_uuid,
+        "binding": _binding_summary(target_row),
+        "unbound_bindings": unbound,
+    }

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -173,25 +174,41 @@ def create_binding(
         anchor_x=body.anchor_x,
         anchor_y=body.anchor_y,
         anchor_z=body.anchor_z,
+        placement_mode=body.placement_mode,
+        offset_x=body.offset[0],
+        offset_y=body.offset[1],
+        offset_z=body.offset[2],
+        rotation_yaw_deg=body.rotation_yaw_deg,
+        elevation_mode=body.elevation_mode,
+        fixed_altitude_m=body.fixed_altitude_m,
         hide_outside_parcel=body.hide_outside_parcel,
         enabled=body.enabled,
     )
     db.add(binding)
     db.commit()
     db.refresh(binding)
+    return _binding_out(binding)
+
+
+def _binding_out(b: RegionBinding) -> BindingOut:
     return BindingOut(
-        id=binding.id,
-        gateway_id=binding.gateway_id,
-        scene_id=binding.scene_id,
-        region_name=binding.region_name,
-        region_corner=binding.region_corner,
-        parcel_id=binding.parcel_id,
-        anchor_x=binding.anchor_x,
-        anchor_y=binding.anchor_y,
-        anchor_z=binding.anchor_z,
-        hide_outside_parcel=binding.hide_outside_parcel,
-        enabled=binding.enabled,
-        active_rezzer_scene=binding.active_rezzer_scene or "",
+        id=b.id,
+        gateway_id=b.gateway_id,
+        scene_id=b.scene_id,
+        region_name=b.region_name,
+        region_corner=b.region_corner,
+        parcel_id=b.parcel_id,
+        anchor_x=b.anchor_x,
+        anchor_y=b.anchor_y,
+        anchor_z=b.anchor_z,
+        placement_mode=b.placement_mode or "parcel_center",
+        offset=[b.offset_x or 0.0, b.offset_y or 0.0, b.offset_z or 0.0],
+        rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
+        elevation_mode=b.elevation_mode or "parcel_ground",
+        fixed_altitude_m=b.fixed_altitude_m,
+        hide_outside_parcel=b.hide_outside_parcel,
+        enabled=b.enabled,
+        active_rezzer_scene=b.active_rezzer_scene or "",
     )
 
 
@@ -206,23 +223,7 @@ def list_bindings(
         .filter(GatewayCredential.owner_id == owner_id)
         .all()
     )
-    return [
-        BindingOut(
-            id=b.id,
-            gateway_id=b.gateway_id,
-            scene_id=b.scene_id,
-            region_name=b.region_name,
-            region_corner=b.region_corner,
-            parcel_id=b.parcel_id,
-            anchor_x=b.anchor_x,
-            anchor_y=b.anchor_y,
-            anchor_z=b.anchor_z,
-            hide_outside_parcel=b.hide_outside_parcel,
-            enabled=b.enabled,
-            active_rezzer_scene=b.active_rezzer_scene or "",
-        )
-        for b in rows
-    ]
+    return [_binding_out(b) for b in rows]
 
 @router.patch("/bindings/{binding_id}", response_model=BindingOut)
 def update_binding(
@@ -254,26 +255,123 @@ def update_binding(
         row.anchor_y = body.anchor_y
     if body.anchor_z is not None:
         row.anchor_z = body.anchor_z
+    if body.placement_mode is not None:
+        row.placement_mode = body.placement_mode
+    if body.offset is not None:
+        row.offset_x, row.offset_y, row.offset_z = body.offset[0], body.offset[1], body.offset[2]
+    if body.rotation_yaw_deg is not None:
+        row.rotation_yaw_deg = body.rotation_yaw_deg
+    if body.elevation_mode is not None:
+        row.elevation_mode = body.elevation_mode
+    if body.fixed_altitude_m is not None:
+        row.fixed_altitude_m = body.fixed_altitude_m
+    next_elevation = row.elevation_mode or "parcel_ground"
+    if next_elevation == "fixed_altitude" and row.fixed_altitude_m is None:
+        if (row.placement_mode or "parcel_center") == "manual_anchor":
+            row.fixed_altitude_m = row.anchor_z
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="fixed_altitude_m is required when elevation_mode is fixed_altitude",
+            )
     if body.hide_outside_parcel is not None:
         row.hide_outside_parcel = body.hide_outside_parcel
     if body.enabled is not None:
         row.enabled = body.enabled
     db.commit()
     db.refresh(row)
-    return BindingOut(
-        id=row.id,
-        gateway_id=row.gateway_id,
-        scene_id=row.scene_id,
-        region_name=row.region_name,
-        region_corner=row.region_corner,
-        parcel_id=row.parcel_id,
-        anchor_x=row.anchor_x,
-        anchor_y=row.anchor_y,
-        anchor_z=row.anchor_z,
-        hide_outside_parcel=row.hide_outside_parcel,
-        enabled=row.enabled,
-        active_rezzer_scene=row.active_rezzer_scene or "",
+    return _binding_out(row)
+
+
+class OwnerRezSceneRequest(BaseModel):
+    scene_id: str = Field(min_length=1, max_length=128)
+    region_name: str = Field(min_length=1, max_length=128)
+    parcel_id: str = Field(default="", max_length=128)
+    avatar_name: str = Field(default="", max_length=128)
+    anchor_x: float = 0.0
+    anchor_y: float = 0.0
+    anchor_z: float = 0.0
+
+
+@router.post("/bindings/rez-scene")
+def owner_rez_scene_auto_unbind(
+    body: OwnerRezSceneRequest,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> dict:
+    """One-click Rez Scene for the Owner Console: no manual gateway token required, auto-unbinds previous parcel."""
+    scene = db.query(Scene).filter(Scene.id == body.scene_id, Scene.owner_id == owner_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+
+    gateway = (
+        db.query(GatewayCredential)
+        .filter(GatewayCredential.owner_id == owner_id, GatewayCredential.revoked.is_(False))
+        .order_by(GatewayCredential.created_at.asc())
+        .first()
     )
+    if gateway is None:
+        gw_id = new_opaque_id("gw_")
+        label = f"Auto ({body.avatar_name.strip()})" if body.avatar_name.strip() else "Auto Rezzer"
+        gateway = GatewayCredential(
+            id=gw_id,
+            owner_id=owner_id,
+            token_hash=hash_token(new_opaque_id("gtk_", 24)),
+            label=label,
+            revoked=False,
+        )
+        db.add(gateway)
+        db.flush()
+
+    target_region = body.region_name.strip()
+    target_parcel = body.parcel_id.strip()
+
+    existing_rows = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id).all()
+    unbound: list[dict] = []
+    target_row: RegionBinding | None = None
+    for row in existing_rows:
+        same_target = (
+            (row.region_name or "").strip().lower() == target_region.lower()
+            and (row.parcel_id or "").strip().lower() == target_parcel.lower()
+        )
+        if same_target:
+            target_row = row
+        elif row.enabled:
+            row.enabled = False
+            unbound.append({"id": row.id, "region_name": row.region_name, "parcel_id": row.parcel_id})
+
+    if target_row is None:
+        target_row = RegionBinding(
+            gateway_id=gateway.id,
+            scene_id=scene.id,
+            region_name=target_region,
+            region_corner="",
+            parcel_id=target_parcel,
+            anchor_x=body.anchor_x,
+            anchor_y=body.anchor_y,
+            anchor_z=body.anchor_z,
+            placement_mode="parcel_center",
+            elevation_mode="parcel_ground",
+            hide_outside_parcel=True,
+            enabled=True,
+        )
+        db.add(target_row)
+    else:
+        target_row.gateway_id = gateway.id
+        target_row.anchor_x = body.anchor_x
+        target_row.anchor_y = body.anchor_y
+        target_row.anchor_z = body.anchor_z
+        target_row.enabled = True
+
+    db.commit()
+    db.refresh(target_row)
+    return {
+        "scene_id": scene.id,
+        "scene_title": scene.title,
+        "avatar_name": body.avatar_name.strip(),
+        "binding": _binding_out(target_row).model_dump(),
+        "unbound_bindings": unbound,
+    }
 
 
 @router.delete("/bindings/{binding_id}", status_code=204, response_class=Response)
