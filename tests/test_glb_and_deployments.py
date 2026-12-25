@@ -149,7 +149,7 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             # Agent reports completion with SL object mapping
             prog = self.client.post(
                 f"/api/v1/sl/deployments/{dep_id}/progress",
-                headers={"X-InRealm-Gateway": gw["token"]},
+                headers={"X-InRealm-Gateway": gw["token"], "X-InRealm-Deployment-Claim": claim_data["claim_token"]},
                 json={
                     "status": "completed",
                     "stage": "Deployment completed",
@@ -180,7 +180,7 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             self.assertEqual(retry_completed.status_code, 409, retry_completed.text)
             late_progress = self.client.post(
                 f"/api/v1/sl/deployments/{dep_id}/progress",
-                headers={"X-InRealm-Gateway": gw["token"]},
+                headers={"X-InRealm-Gateway": gw["token"], "X-InRealm-Deployment-Claim": claim_data["claim_token"]},
                 json={
                     "status": "downloading",
                     "stage": "Late update",
@@ -204,10 +204,11 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
                 headers={"X-InRealm-Gateway": gw["token"]},
             )
             self.assertEqual(failed_claim.status_code, 200, failed_claim.text)
-            self.assertEqual(failed_claim.json()["deployment"]["id"], failed_id)
+            failed_claim_data = failed_claim.json()
+            self.assertEqual(failed_claim_data["deployment"]["id"], failed_id)
             forward_progress = self.client.post(
                 f"/api/v1/sl/deployments/{failed_id}/progress",
-                headers={"X-InRealm-Gateway": gw["token"]},
+                headers={"X-InRealm-Gateway": gw["token"], "X-InRealm-Deployment-Claim": failed_claim_data["claim_token"]},
                 json={
                     "status": "parsing",
                     "stage": "Parsing",
@@ -218,7 +219,7 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             self.assertEqual(forward_progress.status_code, 200, forward_progress.text)
             backwards_progress = self.client.post(
                 f"/api/v1/sl/deployments/{failed_id}/progress",
-                headers={"X-InRealm-Gateway": gw["token"]},
+                headers={"X-InRealm-Gateway": gw["token"], "X-InRealm-Deployment-Claim": failed_claim_data["claim_token"]},
                 json={
                     "status": "downloading",
                     "stage": "Backwards status",
@@ -229,7 +230,7 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             self.assertEqual(backwards_progress.status_code, 409, backwards_progress.text)
             backwards_percent = self.client.post(
                 f"/api/v1/sl/deployments/{failed_id}/progress",
-                headers={"X-InRealm-Gateway": gw["token"]},
+                headers={"X-InRealm-Gateway": gw["token"], "X-InRealm-Deployment-Claim": failed_claim_data["claim_token"]},
                 json={
                     "status": "parsing",
                     "stage": "Backwards percentage",
@@ -241,7 +242,7 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
 
             failed_report = self.client.post(
                 f"/api/v1/sl/deployments/{failed_id}/progress",
-                headers={"X-InRealm-Gateway": gw["token"]},
+                headers={"X-InRealm-Gateway": gw["token"], "X-InRealm-Deployment-Claim": failed_claim_data["claim_token"]},
                 json={
                     "status": "failed",
                     "stage": "Simulated failure",
@@ -261,7 +262,7 @@ class GlbUploadAndDeploymentLifecycleTests(unittest.TestCase):
             self.assertEqual(retried.json()["status"], "queued")
             stale_report = self.client.post(
                 f"/api/v1/sl/deployments/{failed_id}/progress",
-                headers={"X-InRealm-Gateway": gw["token"]},
+                headers={"X-InRealm-Gateway": gw["token"], "X-InRealm-Deployment-Claim": failed_claim_data["claim_token"]},
                 json={
                     "status": "parsing",
                     "stage": "Stale worker report",
