@@ -330,16 +330,30 @@ class InRealmParcelAccess(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
-class InRealmSLRequestNonce(Base):
-    """Persistent replay protection for signed viewer requests."""
+class ViewerSession(Base):
+    """A server-issued viewer session bound to exactly one SL avatar.
 
-    __tablename__ = "inrealm_sl_request_nonces"
-    __table_args__ = (UniqueConstraint("avatar_uuid", "nonce", name="uq_inrealm_sl_avatar_nonce"),)
+    The raw session token is returned once at provisioning time and only its
+    SHA-256 hash is stored. Viewer requests are authenticated exclusively by
+    this token; avatar UUID / username are read from this row, never from
+    client-supplied identity headers.
+    """
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    __tablename__ = "viewer_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     avatar_uuid: Mapped[str] = mapped_column(String(36), index=True)
-    nonce: Mapped[str] = mapped_column(String(96))
+    username: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(160), default="")
+    # How ownership of the SL avatar was attested before this session was minted
+    # (operator/in-world verification reference; never a client UUID assertion).
+    attestation_ref: Mapped[str] = mapped_column(String(160), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class StreamSession(Base):

@@ -1,7 +1,8 @@
 """SL-linked InRealm inventory and parcel instance API.
 
-SL identity is asserted by the viewer and integrity-protected with a server-side
-HMAC secret. This is not a substitute for a Linden Lab identity-verification API.
+SL avatar identity is resolved exclusively from a server-issued viewer session
+token (``Authorization: Bearer`` / ``X-InRealm-Viewer-Session``) that is bound to
+one attested avatar; client-supplied avatar UUID / username headers are ignored.
 """
 from __future__ import annotations
 

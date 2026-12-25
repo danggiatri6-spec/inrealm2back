@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, streams
+from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, streams, viewer_sessions
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -50,11 +50,15 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-Provisioning-Key",
                 "description": "Privileged provisioning credential; server-side use only.",
             },
-            "SLViewerIdentity": {
-                "type": "apiKey",
-                "in": "header",
-                "name": "X-InRealm-SL-Avatar-UUID",
-                "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",
+            "ViewerSession": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "opaque",
+                "description": (
+                    "Per-session opaque viewer token minted by server-side provisioning for an "
+                    "attested SL avatar. Avatar identity is derived from the stored session; "
+                    "client-supplied UUID/username headers are ignored."
+                ),
             },
             "GatewayToken": {
                 "type": "apiKey",
@@ -77,12 +81,14 @@ def _openapi_with_auth_schemes() -> dict:
                 continue
 
             security = None
-            if path.startswith("/api/v1/admin/owners"):
+            if path.startswith("/api/v1/admin/owners") or path.startswith("/api/v1/admin/viewer-sessions"):
                 security = [{"ProvisioningKey": []}]
             elif path.startswith("/api/v1/sl/"):
                 security = [{"GatewayToken": []}]
+            elif path.startswith("/api/v1/viewer/"):
+                security = [{"ViewerSession": []}]
             elif path.startswith("/api/v1/inrealm/") and path != "/api/v1/inrealm/guest-orders":
-                security = [{"SLViewerIdentity": []}]
+                security = [{"ViewerSession": []}]
             elif path in {"/api/v1/stream/sessions", "/api/v1/stream/sessions/{session_id}"}:
                 security = [{"OwnerApiKey": []}, {"OwnerBearer": []}]
             elif path.startswith("/api/v1/stream/sessions"):
@@ -110,11 +116,7 @@ def _openapi_with_auth_schemes() -> dict:
                             "x-api-key",
                             "x-inrealm-provisioning-key",
                             "x-inrealm-gateway",
-                            "x-inrealm-sl-avatar-uuid",
-                            "x-inrealm-sl-username",
-                            "x-inrealm-sl-timestamp",
-                            "x-inrealm-sl-signature",
-                            "x-inrealm-sl-nonce",
+                            "x-inrealm-viewer-session",
                             "x-inrealm-stream-publisher",
                         }
                     )
@@ -238,6 +240,22 @@ OPENAPI_ERROR_RESPONSES = {
         404: "Asset grant is invalid, expired, revoked, or no longer in scope.",
     },
     ("GET", "/api/health/ready"): {503: "A required readiness dependency is unavailable."},
+    ("POST", "/api/v1/admin/viewer-sessions"): {
+        401: "Invalid provisioning credential.",
+        422: "Invalid avatar UUID/username or TTL out of range.",
+        503: "Credential provisioning is not configured.",
+    },
+    ("GET", "/api/v1/admin/viewer-sessions"): {
+        401: "Invalid provisioning credential.",
+        503: "Credential provisioning is not configured.",
+    },
+    ("POST", "/api/v1/admin/viewer-sessions/{session_id}/revoke"): {
+        401: "Invalid provisioning credential.",
+        404: "Viewer session not found.",
+        503: "Credential provisioning is not configured.",
+    },
+    ("GET", "/api/v1/viewer/session"): {401: "Viewer session missing, invalid, revoked or expired."},
+    ("POST", "/api/v1/viewer/session/sign-out"): {401: "Viewer session missing, invalid, revoked or expired."},
     ("POST", "/api/v1/stream/sessions"): {401: "Owner authentication failed."},
     ("GET", "/api/v1/stream/sessions"): {401: "Owner authentication failed."},
     ("GET", "/api/v1/stream/sessions/{session_id}"): {401: "Owner authentication failed.", 404: "Stream session not found."},
@@ -287,11 +305,7 @@ app.add_middleware(
         "X-API-Key",
         "X-InRealm-Gateway",
         "X-InRealm-Provisioning-Key",
-        "X-InRealm-SL-Avatar-UUID",
-        "X-InRealm-SL-Username",
-        "X-InRealm-SL-Timestamp",
-        "X-InRealm-SL-Signature",
-        "X-InRealm-SL-Nonce",
+        "X-InRealm-Viewer-Session",
         "X-InRealm-Stream-Publisher",
     ],
 )
@@ -305,6 +319,7 @@ app.include_router(preview.router)
 app.include_router(packs.router)
 app.include_router(deployments.router)
 app.include_router(streams.router)
+app.include_router(viewer_sessions.router)
 
 
 

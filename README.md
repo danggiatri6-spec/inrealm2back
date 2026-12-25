@@ -49,7 +49,7 @@ The shared `dev-owner-key-change-me` key is a development-only compatibility sho
 - `INREALM_S3_ENDPOINT_URL`: optional custom S3-compatible endpoint.
 - `INREALM_ENV=production`: enables production configuration checks.
 - `INREALM_DATA_DIR`: persistent data directory.
-- `INREALM_VIEWER_SECRET`: at least 32 characters in production; verifies the native Viewer SL identity assertion (`UUID|username|timestamp|nonce`).
+- `INREALM_VIEWER_SESSION_TTL`: default viewer session lifetime in seconds (300–7776000; default 30 days). Viewer identity no longer uses a shared HMAC secret.
 - `INREALM_CHECKOUT_SECRET`: at least 32 characters in production; verifies checkout-signed inventory entitlements.
 - `INREALM_ASSET_ALLOWED_HOSTS`: comma-separated HTTPS hostnames allowed for inventory GLB asset URLs; required in production.
 
@@ -74,6 +74,33 @@ See [Cloud Migration and Deployment Boundary](docs/operations/migration-and-depl
 
 ## SL-linked Inventory and parcel instances
 
-The native Viewer sends `X-InRealm-SL-Avatar-UUID`, `X-InRealm-SL-Username`, `X-InRealm-SL-Timestamp`, `X-InRealm-SL-Signature`, and `X-InRealm-SL-Nonce`. The signature uses HMAC-SHA256 over the normalized identity, timestamp, and nonce. Nonces are persisted to reject replay within the timestamp validity window. Checkout services sign `guest-orders` and `guest-purchase` entitlements with `INREALM_CHECKOUT_SECRET`; this secret must never be shipped to browser code.
+The native Viewer no longer embeds a shared HMAC secret and no longer sends
+avatar UUID / username / signature / nonce headers. Instead:
 
-Important security boundary: the SL Viewer HMAC is a client assertion, not an authoritative Linden Lab identity attestation. A secret distributed in a public client can be extracted. Parcel-instance mutations now require an enabled owner-managed ACL; missing ACLs deny rez/copy/transform/delete by default. The ACL is an application-level grant registry, not a live Linden Lab land-rights check. Parcel owner and builder UUIDs must be provisioned from a trusted administrative workflow; never accept Viewer-supplied UUIDs as proof of ownership or group permissions. Connect ACL provisioning and revocation to a trusted land-permission source before broad public rollout. Do not treat the Viewer UI as an authorization boundary.
+1. A trusted server-side caller (provisioning key) mints a viewer session bound to
+   an attested SL avatar: `POST /api/v1/admin/viewer-sessions`
+   `{"avatar_uuid": "...", "username": "...", "label": "...", "attestation_ref": "..."}`
+   → `session_token` (shown once; only its SHA-256 hash is stored), with bounded
+   TTL (`INREALM_VIEWER_SESSION_TTL`, 300 s – 90 days) and explicit revocation
+   (`POST /api/v1/admin/viewer-sessions/{session_id}/revoke`).
+2. The Viewer stores the per-user token in `InRealmViewerSessionToken` and sends
+   it as `Authorization: Bearer <token>` (or `X-InRealm-Viewer-Session`). Before
+   using it for SL features it calls `GET /api/v1/viewer/session` and refuses to
+   send the token when the session's bound avatar UUID differs from the SL avatar
+   currently logged in. `POST /api/v1/viewer/session/sign-out` revokes it.
+3. The backend derives avatar UUID and username exclusively from the session row
+   (`require_sl_avatar`). Any `X-InRealm-SL-*` headers are ignored; missing,
+   unknown, revoked or expired tokens get 401. Without a valid provisioned
+   session the inventory / purchase / parcel endpoints are closed.
+
+Checkout services sign `guest-orders` and `guest-purchase` entitlements with
+`INREALM_CHECKOUT_SECRET`; this secret must never be shipped to browser code.
+
+Important security boundary: provisioning attestation replaces the extractable
+shared secret, but there is still no authoritative Linden Lab identity API in
+this backend. Only an operator / future in-world SL-login verifier holding the
+provisioning key may mint sessions; until such verification is integrated, do
+not hand-mint sessions for arbitrary UUIDs. Parcel-instance mutations require an
+enabled owner-managed ACL; missing ACLs deny rez/copy/transform/delete by
+default. The ACL is an application-level grant registry, not a live Linden Lab
+land-rights check. Do not treat the Viewer UI as an authorization boundary.

@@ -42,8 +42,10 @@ class StreamMigrationTests(unittest.TestCase):
                 }
                 for table in ("stream_sessions", "stream_view_tickets", "stream_view_credentials"):
                     self.assertIn(table, tables)
+                self.assertIn("viewer_sessions", tables)
+                self.assertNotIn("inrealm_sl_request_nonces", tables)
                 version = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-                self.assertEqual(version, "0012_stream_control")
+                self.assertEqual(version, "0013_viewer_sessions")
                 session_columns = {
                     row[1] for row in connection.execute("PRAGMA table_info(stream_sessions)")
                 }
@@ -62,7 +64,7 @@ class StreamMigrationTests(unittest.TestCase):
                     row[0]
                     for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 }
-                for table in ("stream_sessions", "stream_view_tickets", "stream_view_credentials"):
+                for table in ("stream_sessions", "stream_view_tickets", "stream_view_credentials", "viewer_sessions"):
                     self.assertNotIn(table, tables)
             finally:
                 connection.close()

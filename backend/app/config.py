@@ -16,16 +16,20 @@ if APP_ENV not in {"development", "test", "production"}:
     raise RuntimeError(
         "INREALM_ENV must be one of: development, test, production"
     )
-INREALM_VIEWER_SECRET = os.getenv("INREALM_VIEWER_SECRET")
 INREALM_CHECKOUT_SECRET = os.getenv("INREALM_CHECKOUT_SECRET")
-if APP_ENV == "production" and not INREALM_VIEWER_SECRET:
-    raise RuntimeError("INREALM_VIEWER_SECRET must be set in production")
-if APP_ENV == "production" and len(INREALM_VIEWER_SECRET) < 32:
-    raise RuntimeError("INREALM_VIEWER_SECRET must contain at least 32 characters")
 if APP_ENV == "production" and not INREALM_CHECKOUT_SECRET:
     raise RuntimeError("INREALM_CHECKOUT_SECRET must be set in production")
 if APP_ENV == "production" and len(INREALM_CHECKOUT_SECRET) < 32:
     raise RuntimeError("INREALM_CHECKOUT_SECRET must contain at least 32 characters")
+
+# Viewer identity is authenticated with per-session opaque tokens issued by
+# server-side provisioning (POST /api/v1/admin/viewer-sessions). There is no
+# shared viewer HMAC secret anymore.
+VIEWER_SESSION_TTL_SECONDS = int(os.getenv("INREALM_VIEWER_SESSION_TTL", str(30 * 24 * 3600)))
+VIEWER_SESSION_MIN_TTL_SECONDS = 300
+VIEWER_SESSION_MAX_TTL_SECONDS = 90 * 24 * 3600
+if not (VIEWER_SESSION_MIN_TTL_SECONDS <= VIEWER_SESSION_TTL_SECONDS <= VIEWER_SESSION_MAX_TTL_SECONDS):
+    raise RuntimeError("INREALM_VIEWER_SESSION_TTL must be between 300 and 7776000 seconds")
 
 PROVISIONING_KEY = os.getenv("INREALM_PROVISIONING_KEY")
 if APP_ENV == "production" and not PROVISIONING_KEY:

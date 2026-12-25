@@ -1,4 +1,4 @@
-"""Token hashing and owner/gateway authentication helpers."""
+"""Token hashing and owner/gateway/viewer-session authentication helpers."""
 from __future__ import annotations
 
 import hashlib
@@ -14,9 +14,8 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
-from .config import INREALM_VIEWER_SECRET
 from .database import get_db
-from .models import GatewayCredential, OwnerCredential, InRealmSLRequestNonce
+from .models import GatewayCredential, OwnerCredential, ViewerSession
 
 
 def new_opaque_id(prefix: str = "", nbytes: int = 16) -> str:
@@ -79,58 +78,83 @@ def resolve_gateway(
 
 @dataclass(frozen=True)
 class SLIdentity:
+    """SL avatar identity derived from a server-side viewer session row."""
+
     avatar_uuid: str
     username: str
+    session_id: str = ""
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    """SQLite returns naive datetimes; treat stored values as UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _extract_bearer_or_viewer_token(authorization: str | None, x_viewer_session: str | None) -> str:
+    if authorization and authorization.lower().startswith("bearer "):
+        candidate = authorization[7:].strip()
+        if candidate:
+            return candidate
+    if x_viewer_session:
+        return x_viewer_session.strip()
+    return ""
+
+
+def resolve_viewer_session(
+    authorization: Annotated[str | None, Header()] = None,
+    x_viewer_session: Annotated[str | None, Header(alias="X-InRealm-Viewer-Session")] = None,
+    db: Session = Depends(get_db),
+) -> ViewerSession:
+    """Resolve a server-issued viewer session token.
+
+    Only opaque per-session tokens minted by trusted provisioning
+    (``POST /api/v1/admin/viewer-sessions``) are accepted. Missing, unknown,
+    revoked and expired tokens are all rejected with 401. Client-asserted
+    avatar UUID / username headers are ignored on purpose.
+    """
+    token = _extract_bearer_or_viewer_token(authorization, x_viewer_session)
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing viewer session token")
+    if len(token) > 512:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid viewer session token")
+    row = db.query(ViewerSession).filter(ViewerSession.token_hash == hash_token(token)).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid viewer session token")
+    if row.revoked:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Viewer session has been revoked")
+    if _as_utc(row.expires_at) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Viewer session has expired")
+    return row
 
 
 def require_sl_avatar(
-    x_avatar_uuid: Annotated[str | None, Header(alias="X-InRealm-SL-Avatar-UUID")] = None,
-    x_username: Annotated[str | None, Header(alias="X-InRealm-SL-Username")] = None,
-    x_timestamp: Annotated[str | None, Header(alias="X-InRealm-SL-Timestamp")] = None,
-    x_signature: Annotated[str | None, Header(alias="X-InRealm-SL-Signature")] = None,
-    x_nonce: Annotated[str | None, Header(alias="X-InRealm-SL-Nonce")] = None,
+    authorization: Annotated[str | None, Header()] = None,
+    x_viewer_session: Annotated[str | None, Header(alias="X-InRealm-Viewer-Session")] = None,
     db: Session = Depends(get_db),
 ) -> SLIdentity:
-    """Authenticate the viewer's SL identity assertion and reject signed-request replay."""
-    if not x_avatar_uuid or not x_username:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing SL avatar identity")
-    try:
-        avatar_uuid = str(uuid.UUID(x_avatar_uuid.strip())).lower()
-    except (ValueError, AttributeError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL avatar UUID")
+    """Authenticate an SL avatar exclusively through a server-issued viewer session.
 
-    username = x_username.strip().lower()
-    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", username):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL username")
+    Removed the previous shared-HMAC design (a long-lived secret embedded in the
+    public viewer could be extracted and used to sign arbitrary avatar UUIDs)
+    and the development fallback that trusted unsigned identity headers. Now:
 
-    if INREALM_VIEWER_SECRET:
-        if not x_timestamp or not x_signature or not x_nonce:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing signed SL identity headers")
-        try:
-            timestamp = int(x_timestamp)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL signature timestamp")
-        if abs(int(time.time()) - timestamp) > 300:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Expired SL identity signature")
-        nonce = x_nonce.strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-]{16,96}", nonce):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL request nonce")
-        message = f"{avatar_uuid}|{username}|{timestamp}|{nonce}".encode("utf-8")
-        expected = hmac.new(INREALM_VIEWER_SECRET.encode("utf-8"), message, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, x_signature.strip().lower()):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL identity signature")
-        db.query(InRealmSLRequestNonce).filter(
-            InRealmSLRequestNonce.created_at < datetime.now(timezone.utc) - timedelta(minutes=10)
-        ).delete(synchronize_session=False)
-        db.add(InRealmSLRequestNonce(avatar_uuid=avatar_uuid, nonce=nonce))
-        try:
-            db.commit()
-        except Exception as exc:
-            db.rollback()
-            # A repeated (avatar, nonce) pair is a replay, not a transient auth failure.
-            from sqlalchemy.exc import IntegrityError
-            if isinstance(exc, IntegrityError):
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Replayed SL request") from exc
-            raise
-
-    return SLIdentity(avatar_uuid=avatar_uuid, username=username)
+    * the avatar UUID and username come from the ``viewer_sessions`` row that
+      the bearer token hashes to, never from ``X-InRealm-SL-*`` headers;
+    * only provisioning-key holders can mint a session, bound to an attested
+      avatar, with a bounded TTL and explicit revocation;
+    * when no valid session exists the endpoint fails closed with 401, so
+      purchase/inventory/parcel APIs cannot be reached with a self-asserted UUID.
+    """
+    row = resolve_viewer_session(
+        authorization=authorization, x_viewer_session=x_viewer_session, db=db
+    )
+    now = datetime.now(timezone.utc)
+    last_used = _as_utc(row.last_used_at)
+    if last_used is None or last_used < now - timedelta(minutes=5):
+        row.last_used_at = now
+        db.commit()
+    return SLIdentity(avatar_uuid=row.avatar_uuid, username=row.username, session_id=row.id)
