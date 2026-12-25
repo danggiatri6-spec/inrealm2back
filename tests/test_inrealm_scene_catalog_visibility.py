@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.database import Base, get_db
 from backend.app.main import app
-from backend.app.models import InRealmSceneAllowedAvatar, Scene
+from backend.app.models import InRealmSceneAllowedAvatar, Scene, SceneAvatarGrant
 from backend.app.routers import owners
 
 AVATAR = "0524ce55-3a9f-4c45-b506-a66166d799f8"
@@ -57,6 +57,54 @@ class TestAvatarSceneCatalogVisibility(unittest.TestCase):
         self.client.__exit__(None, None, None)
         app.dependency_overrides.clear()
         self.engine.dispose()
+
+    def test_private_and_unlisted_rez_require_scene_specific_grants(self):
+        headers = {"Authorization": f"Bearer {self.token}"}
+        payload = {"region_name": "Test Region", "parcel_uuid": ""}
+
+        for scene_id in ("private-scene", "unlisted-scene"):
+            denied = self.client.post(
+                f"/api/v1/inrealm/scenes/{scene_id}/rez",
+                json=payload,
+                headers=headers,
+            )
+            self.assertEqual(denied.status_code, 403, denied.text)
+
+        with self.Session() as db:
+            db.add_all([
+                SceneAvatarGrant(
+                    id="grant-private",
+                    scene_id="private-scene",
+                    avatar_uuid=AVATAR,
+                    granted_by_owner_id="owner-b",
+                ),
+                SceneAvatarGrant(
+                    id="grant-unlisted",
+                    scene_id="unlisted-scene",
+                    avatar_uuid=AVATAR,
+                    granted_by_owner_id="owner-d",
+                ),
+            ])
+            db.commit()
+
+        for scene_id in ("private-scene", "unlisted-scene"):
+            allowed = self.client.post(
+                f"/api/v1/inrealm/scenes/{scene_id}/rez",
+                json=payload,
+                headers=headers,
+            )
+            self.assertEqual(allowed.status_code, 200, allowed.text)
+
+        with self.Session() as db:
+            grant = db.query(SceneAvatarGrant).filter_by(scene_id="unlisted-scene").one()
+            grant.enabled = False
+            db.commit()
+        revoked = self.client.post(
+            "/api/v1/inrealm/scenes/unlisted-scene/rez",
+            json=payload,
+            headers=headers,
+        )
+        self.assertEqual(revoked.status_code, 403, revoked.text)
 
     def test_avatar_catalog_only_lists_published_public_scenes(self):
         response = self.client.get("/api/v1/inrealm/scenes", headers={"Authorization": f"Bearer {self.token}"})
