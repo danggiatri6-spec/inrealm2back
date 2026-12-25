@@ -362,6 +362,7 @@ class DeploymentOut(BaseModel):
 
 
 class AgentDeploymentClaimOut(BaseModel):
+    claim_token: str
     deployment: DeploymentOut
     glb_download_url: str | None
     glb_sha256: str | None
