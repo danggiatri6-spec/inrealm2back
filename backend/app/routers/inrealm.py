@@ -610,7 +610,7 @@ def _avatar_gateway_id(db: Session, identity: SLIdentity) -> str:
         id=gw_id,
         owner_id=owner_key,
         token_hash=placeholder_hash,
-        label=f"Avatar: {identity.avatar_name or identity.avatar_uuid}",
+        label=f"Avatar: {identity.username or identity.avatar_uuid}",
         revoked=False,
     )
     db.add(gw)
@@ -660,14 +660,14 @@ def _avatar_is_authorized_for_scenes(db: Session, identity: SLIdentity) -> bool:
     allowed = _allowed_scene_avatars(db)
     if not allowed:
         return True
-    return _normalize_avatar_name(identity.avatar_name) in allowed
+    return _normalize_avatar_name(identity.username) in allowed
 
 
 def _require_scene_rez_avatar(db: Session, identity: SLIdentity) -> None:
     if not _avatar_is_authorized_for_scenes(db, identity):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Avatar '{identity.avatar_name or identity.avatar_uuid}' is not authorized to use or rez scenes",
+            detail=f"Avatar '{identity.username or identity.avatar_uuid}' is not authorized to use or rez scenes",
         )
 
 
@@ -872,7 +872,7 @@ def list_rezzable_scenes(
             })
     return {
         "avatar_uuid": identity.avatar_uuid,
-        "avatar_name": identity.avatar_name,
+        "avatar_name": identity.username,
         "authorized": authorized,
         "scenes": items,
     }
@@ -954,7 +954,7 @@ def rez_scene_for_avatar(
     return {
         "scene_id": scene.id,
         "scene_title": scene.title,
-        "avatar_name": identity.avatar_name,
+        "avatar_name": identity.username,
         "avatar_uuid": identity.avatar_uuid,
         "binding": _binding_summary(target_row),
         "unbound_bindings": unbound,
