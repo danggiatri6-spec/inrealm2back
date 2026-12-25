@@ -77,6 +77,21 @@ MAX_ID_BYTES = 160
 REDIS_SIGNAL_CHANNEL = "inrealm:stream:signal"
 REDIS_KEY_PREFIX = "inrealm:stream"
 
+# Compare-and-act scripts prevent an old publisher connection from refreshing
+# or deleting a newer publisher's lease during reconnect/replacement races.
+_PUBLISHER_TOUCH_SCRIPT = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2]))
+end
+return 0
+"""
+_PUBLISHER_CLEAR_SCRIPT = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
 # Atomically prune expired watcher entries, check capacity and add a watcher.
 # KEYS: watchers zset, watcher->instance hash. ARGV: now_ms, max_watchers,
 # expires_at_ms, watcher_id, instance_id, key_ttl_ms.
@@ -471,9 +486,13 @@ class RedisSignalingBus:
     async def publisher_touch(self, session_id: str, instance_id: str, ttl_ms: float) -> None:
         _, _, pkey = self._keys(session_id)
         try:
-            if await self.client.get(pkey) == instance_id:
-                await self.client.pexpire(pkey, max(1000, int(ttl_ms)))
+            await self.client.eval(
+                _PUBLISHER_TOUCH_SCRIPT, 1, pkey, instance_id,
+                max(1000, int(ttl_ms)),
+            )
         except Exception:
+            # Fail closed: the lease expires naturally if Redis cannot perform
+            # the atomic compare-and-refresh operation.
             pass
 
     async def publisher_get(self, session_id: str) -> str | None:
@@ -484,9 +503,9 @@ class RedisSignalingBus:
     async def publisher_clear(self, session_id: str, instance_id: str) -> None:
         _, _, pkey = self._keys(session_id)
         try:
-            if await self.client.get(pkey) == instance_id:
-                await self.client.delete(pkey)
+            await self.client.eval(_PUBLISHER_CLEAR_SCRIPT, 1, pkey, instance_id)
         except Exception:
+            # A stale lease is bounded by its TTL; never issue a racy GET/DEL.
             pass
 
     async def clear_session(self, session_id: str) -> None:
