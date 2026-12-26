@@ -160,6 +160,7 @@ def _resolve_scene_region_binding(
     scene_id: str,
     region_name: str,
     region_corner: str,
+    parcel_uuid: str,
 ) -> RegionBinding | None:
     candidates = db.query(RegionBinding).filter(
         RegionBinding.scene_id == scene_id,
@@ -169,6 +170,7 @@ def _resolve_scene_region_binding(
     if not candidates:
         return None
     requested_corner = _normalize_region_corner(region_corner)
+    requested_parcel = (parcel_uuid or "").strip().casefold()
     if region_corner.strip():
         matches = [
             item for item in candidates
@@ -182,11 +184,27 @@ def _resolve_scene_region_binding(
         if len(scopes) != 1:
             return None
         matches = candidates
+    if requested_parcel:
+        matches = [
+            item for item in matches
+            if not (item.parcel_id or "").strip()
+            or (item.parcel_id or "").strip().casefold() == requested_parcel
+        ]
+    else:
+        # A missing parcel identifier cannot choose between deployments of
+        # the same scene in one region that target different parcels.
+        parcel_scopes = {(item.parcel_id or "").strip().casefold() for item in matches}
+        if len(parcel_scopes) != 1:
+            return None
     if not matches:
         return None
     return max(
         matches,
-        key=lambda item: (int(bool((item.region_corner or "").strip())), item.id),
+        key=lambda item: (
+            int(bool((item.region_corner or "").strip())),
+            int(bool((item.parcel_id or "").strip())),
+            item.id,
+        ),
     )
 
 
@@ -1214,6 +1232,7 @@ def rez_scene_for_avatar(
 class SaveScenePlacementRequest(BaseModel):
     region_name: str = Field(min_length=1, max_length=128)
     region_corner: str = Field(default="", max_length=128)
+    parcel_uuid: str = Field(default="", max_length=64)
     anchor_x: float | None = None
     anchor_y: float | None = None
     anchor_z: float | None = None
@@ -1236,11 +1255,12 @@ def save_scene_placement_and_env(
     updated_binding = None
     region_name = body.region_name.strip()
     region_corner = body.region_corner.strip()
+    parcel_uuid = _parcel_uuid(body.parcel_uuid) if body.parcel_uuid.strip() else ""
     if not region_name:
         raise HTTPException(status_code=403, detail="Full Mode requires an exact active region binding")
     # Resolve the exact region corner when available; an omitted corner is
     # accepted only when all active deployments share one unambiguous scope.
-    binding = _resolve_scene_region_binding(db, scene.id, region_name, region_corner)
+    binding = _resolve_scene_region_binding(db, scene.id, region_name, region_corner, parcel_uuid)
     if binding is None:
         raise HTTPException(status_code=403, detail="No unambiguous active InRealm binding for this exact region/corner")
     # Scene-use/rez eligibility is not Full Mode. Shared placement and
