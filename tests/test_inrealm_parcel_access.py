@@ -145,11 +145,13 @@ class TestParcelBuildAccess(unittest.TestCase):
         db = Mock()
         binding_query = Mock()
         binding_query.filter.return_value = binding_query
-        binding_query.one_or_none.return_value = RegionBinding(
+        binding_query.order_by.return_value = binding_query
+        binding_query.limit.return_value = binding_query
+        binding_query.all.return_value = [RegionBinding(
             id=1, gateway_id="gateway-1", scene_id="scene-1",
             parcel_id=PARCEL, region_name="Test Region",
             region_corner="<0, 0, 0>", enabled=True,
-        )]
+        )]]
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = RegionOwnerGrant(
@@ -177,11 +179,13 @@ class TestParcelBuildAccess(unittest.TestCase):
         db = Mock()
         binding_query = Mock()
         binding_query.filter.return_value = binding_query
-        binding_query.one_or_none.return_value = RegionBinding(
+        binding_query.order_by.return_value = binding_query
+        binding_query.limit.return_value = binding_query
+        binding_query.all.return_value = [RegionBinding(
             id=1, gateway_id="gateway-1", scene_id="scene-1",
             parcel_id=PARCEL, region_name="Test Region",
             region_corner="<0, 0, 0>", enabled=True,
-        )
+        )]
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = None
@@ -203,11 +207,13 @@ class TestParcelBuildAccess(unittest.TestCase):
         access_query.one_or_none.return_value = None
         binding_query = Mock()
         binding_query.filter.return_value = binding_query
-        binding_query.one_or_none.return_value = RegionBinding(
+        binding_query.order_by.return_value = binding_query
+        binding_query.limit.return_value = binding_query
+        binding_query.all.return_value = [RegionBinding(
             id=1, gateway_id="gateway-1", scene_id="scene-1",
             parcel_id=PARCEL, region_name="Test Region",
             region_corner="<256, 0, 0>", enabled=True,
-        )
+        )]
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = None
