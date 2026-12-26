@@ -83,7 +83,10 @@ def _effective_ice_servers() -> list[dict]:
     try:
         import json
         import urllib.request
-        req = urllib.request.Request(_CLOUDFLARE_TURN_URL, headers={"Accept": "application/json"})
+        req = urllib.request.Request(
+            _CLOUDFLARE_TURN_URL,
+            headers={"Accept": "application/json", "User-Agent": "InRealm2-API/1.0"},
+        )
         with urllib.request.urlopen(req, timeout=4.0) as resp:
             if resp.status in (200, 201):
                 data = json.loads(resp.read().decode("utf-8"))
