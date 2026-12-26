@@ -508,7 +508,14 @@ def list_parcel_instances(
     # Only expose instances while the parcel has a live InRealm deployment;
     # _instance_out strips copy/modify ownership for non-owners. Keep the build
     # ACL on every mutating endpoint below.
-    if _active_parcel_binding(db, parcel) is None:
+    binding = _active_parcel_binding(db, parcel)
+    if binding is None:
+        return {"parcelUuid": parcel, "instances": []}
+    scene = db.query(Scene).filter(
+        Scene.id == binding.scene_id,
+        Scene.status == "published",
+    ).one_or_none()
+    if scene is None:
         return {"parcelUuid": parcel, "instances": []}
     rows = (
         db.query(InRealmParcelInstance)
