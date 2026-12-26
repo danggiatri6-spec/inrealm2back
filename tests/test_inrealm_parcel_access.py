@@ -194,6 +194,47 @@ class TestParcelBuildAccess(unittest.TestCase):
         self.assertFalse(result["canBuild"])
         self.assertEqual(result["role"], "player")
 
+    def test_scene_environment_write_requires_parcel_full_mode_acl(self):
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id=PARCEL, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        _require_scene_binding_build_access(self._db(self._access()), binding, SLIdentity(BUILDER, "builder"))
+        with self.assertRaises(HTTPException) as caught:
+            _require_scene_binding_build_access(self._db(self._access()), binding, SLIdentity(STRANGER, "player"))
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_scene_environment_write_requires_region_owner_for_region_binding(self):
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1",
+            parcel_id="", region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = RegionOwnerGrant(
+            id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
+            region_corner="<0, 0, 0>", enabled=True,
+        )
+        db = Mock()
+        db.query.return_value = grant_query
+        _require_scene_binding_build_access(db, binding, SLIdentity(STRANGER, "region-owner"))
+
+        denied_db = Mock()
+        denied_query = Mock()
+        denied_query.filter.return_value = denied_query
+        denied_query.one_or_none.return_value = None
+        denied_db.query.return_value = denied_query
+        with self.assertRaises(HTTPException) as caught:
+            _require_scene_binding_build_access(denied_db, binding, SLIdentity(BUILDER, "builder"))
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_scene_environment_write_rejects_missing_active_binding(self):
+        with self.assertRaises(HTTPException) as caught:
+            _require_scene_binding_build_access(self._db(None), None, SLIdentity(OWNER, "owner"))
+        self.assertEqual(caught.exception.status_code, 403)
+
     def test_build_permission_endpoint_grants_owner_and_builder(self):
         owner = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access()))
         builder = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(self._access()))
