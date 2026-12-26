@@ -21,6 +21,12 @@ if APP_ENV != "production" and not OWNER_API_KEY:
     OWNER_API_KEY = "dev-owner-key-change-me"
 
 INREALM_CHECKOUT_SECRET = os.getenv("INREALM_CHECKOUT_SECRET")
+IMAGO_BRIDGE_SECRET = os.getenv("INREALM_BRIDGE_SECRET")
+if APP_ENV == "production" and not IMAGO_BRIDGE_SECRET:
+    raise RuntimeError("INREALM_BRIDGE_SECRET must be set in production")
+if APP_ENV == "production" and IMAGO_BRIDGE_SECRET and len(IMAGO_BRIDGE_SECRET) < 32:
+    raise RuntimeError("INREALM_BRIDGE_SECRET must contain at least 32 characters")
+
 # Viewer identity uses opaque per-session tokens provisioned server-side.
 VIEWER_SESSION_TTL_SECONDS = int(os.getenv("INREALM_VIEWER_SESSION_TTL", str(30 * 24 * 3600)))
 VIEWER_SESSION_MIN_TTL_SECONDS = 300

@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, streams, viewer_sessions
+from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, imago_bridge, streams, viewer_sessions
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -63,6 +63,12 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-Stream-Publisher",
                 "description": "Session-scoped publisher token returned once when a stream session is created.",
             },
+            "ImagoExportToken": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "opaque",
+                "description": "Single-use, short-lived token issued by the Imago API for one authorized source scene.",
+            },
             "GatewayToken": {
                 "type": "apiKey",
                 "in": "header",
@@ -80,6 +86,8 @@ def _openapi_with_auth_schemes() -> dict:
             security = None
             if path.startswith("/api/v1/admin/owners"):
                 security = [{"ProvisioningKey": []}]
+            elif path.startswith("/api/v1/integrations/imago/"):
+                security = [{"ImagoExportToken": []}]
             elif path in {"/api/v1/stream/sessions", "/api/v1/stream/sessions/{session_id}"}:
                 security = [{"OwnerApiKey": []}, {"OwnerBearer": []}]
             elif path.startswith("/api/v1/stream/sessions"):
@@ -277,6 +285,7 @@ app.include_router(inrealm.router)
 app.include_router(preview.router)
 app.include_router(packs.router)
 app.include_router(deployments.router)
+app.include_router(imago_bridge.router)
 app.include_router(streams.router)
 app.include_router(viewer_sessions.router)
 

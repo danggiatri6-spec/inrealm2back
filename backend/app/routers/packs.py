@@ -70,16 +70,23 @@ def export_scene_pack(
     try:
         from packages.scene_pack.inrealm_scene_pack import (
             MANIFEST_NAME,
+            V2_MANIFEST_NAME,
             ScenePackError,
             validate_asset_bytes,
             validate_manifest,
+            validate_v2_scene_manifest,
         )
     except ImportError as exc:
         raise HTTPException(status_code=503, detail="Scene Pack library is unavailable") from exc
 
     manifest = json.loads(rev.manifest_json)
     try:
-        refs = validate_manifest(manifest)
+        if manifest.get("formatVersion") == 2:
+            refs = validate_v2_scene_manifest(manifest)
+            manifest_name = V2_MANIFEST_NAME
+        else:
+            refs = validate_manifest(manifest)
+            manifest_name = MANIFEST_NAME
     except ScenePackError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid revision manifest: {exc}") from exc
 
@@ -105,7 +112,7 @@ def export_scene_pack(
     buf = io.BytesIO()
     manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        archive.writestr(MANIFEST_NAME, manifest_bytes)
+        archive.writestr(manifest_name, manifest_bytes)
         for path, data in payloads.items():
             archive.writestr(path, data)
 
@@ -151,7 +158,7 @@ async def import_scene_pack(
         # Collect extracted asset files and compute digests before acquiring locks
         files_to_store: list[tuple[str, bytes, str, str]] = []
         for path_obj in sorted(extract_dir.rglob("*")):
-            if not path_obj.is_file() or path_obj.name == "manifest.json":
+            if not path_obj.is_file() or path_obj.name in {"manifest.json", "scene.json"}:
                 continue
             rel_path = path_obj.relative_to(extract_dir).as_posix()
             data = path_obj.read_bytes()

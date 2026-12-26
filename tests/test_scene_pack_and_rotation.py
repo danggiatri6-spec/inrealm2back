@@ -120,6 +120,54 @@ class ScenePackAndGatewayRotationTests(unittest.TestCase):
                 self.assertEqual(exported_manifest["scene"]["id"], new_scene_id)
                 self.assertEqual(zf_out.read("assets/models/chair.glb"), glb)
 
+    def test_scene_pack_v2_round_trip_preserves_imago_source_manifest(self) -> None:
+        glb = minimal_glb()
+        source_manifest = {
+            "skyColor": "#78a9d2",
+            "water": {"mode": "ocean", "levelY": 2, "waveHeight": 0.2},
+            "primitives": [{"id": "tree-1", "type": "tree"}],
+        }
+        manifest = {
+            "format": "inrealm-scene-pack",
+            "formatVersion": 2,
+            "scene": {"id": "imago-source-1", "title": "Imago Island"},
+            "environment": {"skyColor": "#78a9d2"},
+            "objects": {"optionalGlb": "objects/scene.glb"},
+            "imago": {"sourceSceneId": "space-123", "sourceManifest": source_manifest},
+        }
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("scene.json", json.dumps(manifest))
+            zf.writestr("objects/scene.glb", glb)
+
+        stored: dict[str, bytes] = {}
+        with patch(
+            "backend.app.storage.put_bytes",
+            side_effect=lambda data: stored.__setitem__(sha256(data).hexdigest(), data) or sha256(data).hexdigest(),
+        ), patch(
+            "backend.app.storage.get_bytes",
+            side_effect=lambda digest: stored.get(digest),
+        ):
+            imported = self.client.post(
+                "/api/v1/packs/import",
+                headers=self.owner_headers,
+                files={"file": ("imago-scene.inrealm", buf.getvalue(), "application/zip")},
+            )
+            self.assertEqual(imported.status_code, 201, imported.text)
+            scene_id = imported.json()["scene"]["id"]
+            exported = self.client.get(
+                f"/api/v1/scenes/{scene_id}/pack",
+                headers=self.owner_headers,
+            )
+            self.assertEqual(exported.status_code, 200, exported.text)
+            with zipfile.ZipFile(io.BytesIO(exported.content), "r") as archive:
+                self.assertIn("scene.json", archive.namelist())
+                self.assertNotIn("manifest.json", archive.namelist())
+                restored = json.loads(archive.read("scene.json"))
+                self.assertEqual(restored["formatVersion"], 2)
+                self.assertEqual(restored["imago"]["sourceManifest"], source_manifest)
+                self.assertEqual(archive.read("objects/scene.glb"), glb)
+
     def test_gateway_token_rotation_and_binding_region_update(self) -> None:
         gw = self.client.post(
             "/api/v1/gateways",
