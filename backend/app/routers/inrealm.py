@@ -958,7 +958,27 @@ def list_rezzable_scenes(
     authorized = _avatar_is_authorized_for_scenes(db, identity)
     items = []
     if authorized:
-        scenes = db.query(Scene).filter(Scene.status == "published", Scene.visibility == "public").order_by(Scene.updated_at.desc()).all()
+        public_scenes = db.query(Scene).filter(Scene.status == "published", Scene.visibility == "public").order_by(Scene.updated_at.desc()).all()
+        granted_ids = [
+            g.scene_id
+            for g in db.query(SceneAvatarGrant)
+            .filter(SceneAvatarGrant.avatar_uuid == identity.avatar_uuid, SceneAvatarGrant.enabled.is_(True))
+            .all()
+        ]
+        private_scenes = (
+            db.query(Scene)
+            .filter(Scene.id.in_(granted_ids), Scene.visibility.in_(["private", "unlisted"]))
+            .order_by(Scene.updated_at.desc())
+            .all()
+            if granted_ids
+            else []
+        )
+        seen_ids: set[str] = set()
+        scenes = []
+        for candidate in [*private_scenes, *public_scenes]:
+            if candidate.id not in seen_ids:
+                seen_ids.add(candidate.id)
+                scenes.append(candidate)
         for s in scenes:
             active = (
                 db.query(RegionBinding)
