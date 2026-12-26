@@ -173,10 +173,10 @@ def _require_scene_binding_build_access(
 @router.get("/parcels/{parcel_uuid}/build-permission")
 def get_parcel_build_permission(
     parcel_uuid: str,
-    region_name: str = Query(default="", max_length=128),
-    region_corner: str = Query(default="", max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
+    region_name: str = Query(default="", max_length=128),
+    region_corner: str = Query(default="", max_length=128),
 ) -> dict[str, Any]:
     """Return the authenticated avatar's build permission for an InRealm parcel.
 
