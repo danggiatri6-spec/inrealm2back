@@ -63,7 +63,7 @@ CLOSE_HEARTBEAT_TIMEOUT = 1001
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
 PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "set_mode_result", "set_viewport_result", "control_event"})
 WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
-MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
+MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
 MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
 MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack", "media_capabilities"})
