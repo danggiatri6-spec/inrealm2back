@@ -488,7 +488,10 @@ def list_parcel_instances(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    # Viewing deployed scene content is a Player capability, not a build grant.
+    # The parcel is public in-world content once deployed; _instance_out strips
+    # copy/modify ownership for every avatar except the instance owner. Keep the
+    # build ACL on every mutating endpoint below.
     rows = (
         db.query(InRealmParcelInstance)
         .filter(InRealmParcelInstance.parcel_uuid == parcel)
