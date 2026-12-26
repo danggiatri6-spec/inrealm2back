@@ -100,6 +100,13 @@ class MobileStreamModeRelayTests(unittest.IsolatedAsyncioTestCase):
             ),
             {"to": "watcher-1", "width": 720, "height": 1280, "applied": True},
         )
+        self.assertEqual(
+            SignalingHub._publisher_out(
+                "set_viewport_result",
+                {"to": "watcher-1", "width": 320, "height": 180, "applied": True},
+            ),
+            {"to": "watcher-1", "width": 320, "height": 180, "applied": True},
+        )
         with self.assertRaises(SignalingError):
             SignalingHub._publisher_out(
                 "set_mode_result",
