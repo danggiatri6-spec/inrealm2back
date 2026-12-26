@@ -47,6 +47,21 @@ class TestParcelBuildAccess(unittest.TestCase):
             enabled=enabled,
         )
 
+    def test_malformed_builder_acl_json_fails_closed(self):
+        malformed = InRealmParcelAccess(
+            parcel_uuid=PARCEL,
+            manager_owner_id="owner-console-1",
+            parcel_owner_avatar_uuid=OWNER,
+            builder_avatar_uuids_json="{not-json",
+            enabled=True,
+        )
+        result = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(malformed))
+        self.assertTrue(result["managed"])
+        self.assertFalse(result["canBuild"])
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_build_access(self._db(malformed), PARCEL, SLIdentity(BUILDER, "builder"))
+        self.assertEqual(caught.exception.status_code, 403)
+
     def test_build_permission_endpoint_reports_unmanaged_parcel(self):
         result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(None))
         self.assertEqual(result, {"parcelUuid": PARCEL, "managed": False, "canBuild": False, "role": "player", "scope": "none"})
