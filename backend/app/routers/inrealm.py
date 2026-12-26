@@ -1870,16 +1870,17 @@ def save_as_private_scene(
     for asset in source_assets:
         db.add(RevisionAsset(
             revision_id=rev.id,
-            path=asset.path,
+            asset_path=asset.asset_path,
             sha256=asset.sha256,
             size_bytes=asset.size_bytes,
             media_type=asset.media_type,
         ))
 
     db.add(SceneAvatarGrant(
+        id=new_opaque_id("sag_"),
         scene_id=scene.id,
         avatar_uuid=identity.avatar_uuid,
-        avatar_name=identity.username,
+        granted_by_owner_id=owner_key,
         enabled=True,
     ))
     db.commit()
