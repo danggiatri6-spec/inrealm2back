@@ -77,7 +77,7 @@ def _active_region_binding_for_parcel_context(
         RegionBinding.parcel_id.in_([parcel_uuid, ""]),
         RegionBinding.enabled.is_(True),
     ).all()
-    matches: list[tuple[int, int, RegionBinding]] = []
+    matches: list[tuple[int, int, int, RegionBinding]] = []
     for candidate in candidates:
         candidate_name = (candidate.region_name or "").strip()
         if not candidate_name or candidate_name.casefold() != requested_name:
@@ -85,11 +85,12 @@ def _active_region_binding_for_parcel_context(
         candidate_corner = (candidate.region_corner or "").strip()
         if candidate_corner and _normalize_region_corner(candidate_corner) != requested_corner:
             continue
-        specificity = int(bool(candidate.parcel_id)) + int(bool(candidate_corner))
-        matches.append((specificity, candidate.id, candidate))
+        # Prefer an exact region-corner binding over a region-wide one,
+        # then prefer the parcel-specific deployment within that corner.
+        matches.append((int(bool(candidate_corner)), int(bool(candidate.parcel_id)), candidate.id, candidate))
     if not matches:
         return None
-    return max(matches, key=lambda item: (item[0], item[1]))[2]
+    return max(matches, key=lambda item: (item[0], item[1], item[2]))[3]
 
 
 def _active_parcel_bindings(db: Session, parcel_uuid: str) -> list[RegionBinding]:
