@@ -18,9 +18,12 @@ class MobileStreamModeRelayTests(unittest.TestCase):
                     {"from": "watcher-1", "mode": mode},
                 )
 
-    def test_set_mode_rejects_unknown_mode(self) -> None:
-        with self.assertRaisesRegex(SignalingError, "invalid_stream_mode"):
-            SignalingHub._watcher_out("set_mode", "watcher-1", {"mode": "chat_only"})
+    def test_set_mode_rejects_unknown_and_non_string_modes(self) -> None:
+        for mode in ("chat_only", {"unexpected": "object"}, ["video"]):
+            with self.subTest(mode=mode):
+                with self.assertRaises(SignalingError) as raised:
+                    SignalingHub._watcher_out("set_mode", "watcher-1", {"mode": mode})
+                self.assertEqual(raised.exception.code, "invalid_stream_mode")
 
     def test_viewport_requires_even_bounded_dimensions(self) -> None:
         self.assertEqual(
@@ -34,8 +37,9 @@ class MobileStreamModeRelayTests(unittest.TestCase):
             {"width": 720, "height": 100},
         ):
             with self.subTest(payload=payload):
-                with self.assertRaisesRegex(SignalingError, "invalid_viewport"):
+                with self.assertRaises(SignalingError) as raised:
                     SignalingHub._watcher_out("set_viewport", "watcher-1", payload)
+                self.assertEqual(raised.exception.code, "invalid_viewport")
 
 
 if __name__ == "__main__":
