@@ -63,9 +63,15 @@ def _normalize_region_corner(value: str) -> tuple[float, float, float] | str:
         return raw.casefold()
 
 
-def _active_region_binding_for_parcel_context(
-    db: Session,
-    parcel_uuid: str,
+def _active_region_binding_candidates_for_parcel(db: Session, parcel_uuid: str) -> list[RegionBinding]:
+    return db.query(RegionBinding).filter(
+        RegionBinding.parcel_id.in_([parcel_uuid, ""]),
+        RegionBinding.enabled.is_(True),
+    ).all()
+
+
+def _select_region_binding_for_context(
+    candidates: list[RegionBinding],
     region_name: str,
     region_corner: str,
 ) -> RegionBinding | None:
@@ -73,10 +79,6 @@ def _active_region_binding_for_parcel_context(
     if not requested_name:
         return None
     requested_corner = _normalize_region_corner(region_corner)
-    candidates = db.query(RegionBinding).filter(
-        RegionBinding.parcel_id.in_([parcel_uuid, ""]),
-        RegionBinding.enabled.is_(True),
-    ).all()
     matches: list[tuple[int, int, int, RegionBinding]] = []
     for candidate in candidates:
         candidate_name = (candidate.region_name or "").strip()
@@ -85,12 +87,25 @@ def _active_region_binding_for_parcel_context(
         candidate_corner = (candidate.region_corner or "").strip()
         if candidate_corner and _normalize_region_corner(candidate_corner) != requested_corner:
             continue
-        # Prefer an exact region-corner binding over a region-wide one,
-        # then prefer the parcel-specific deployment within that corner.
-        matches.append((int(bool(candidate_corner)), int(bool(candidate.parcel_id)), candidate.id, candidate))
+        # Prefer parcel-specific deployment over region-wide, then exact
+        # region-corner data, then the newest row within that same scope.
+        matches.append((int(bool(candidate.parcel_id)), int(bool(candidate_corner)), candidate.id, candidate))
     if not matches:
         return None
     return max(matches, key=lambda item: (item[0], item[1], item[2]))[3]
+
+
+def _active_region_binding_for_parcel_context(
+    db: Session,
+    parcel_uuid: str,
+    region_name: str,
+    region_corner: str,
+) -> RegionBinding | None:
+    return _select_region_binding_for_context(
+        _active_region_binding_candidates_for_parcel(db, parcel_uuid),
+        region_name,
+        region_corner,
+    )
 
 
 def _active_parcel_bindings(db: Session, parcel_uuid: str) -> list[RegionBinding]:
@@ -212,8 +227,8 @@ def _resolve_scene_region_binding(
     return max(
         matches,
         key=lambda item: (
-            int(bool((item.region_corner or "").strip())),
             int(bool((item.parcel_id or "").strip())),
+            int(bool((item.region_corner or "").strip())),
             item.id,
         ),
     )
@@ -233,6 +248,33 @@ def _require_scene_binding_build_access(
         return
     if not _has_region_owner_grant(db, identity, binding):
         raise HTTPException(status_code=403, detail="Avatar does not have Full Mode permission for this region")
+
+
+def _require_parcel_context_build_access(
+    db: Session,
+    parcel_uuid: str,
+    identity: SLIdentity,
+    region_name: str,
+    region_corner: str,
+) -> None:
+    """Authorize parcel-instance writes against the exact active region/parcel deployment."""
+    name = (region_name or "").strip()
+    corner = (region_corner or "").strip()
+    if not name or not corner:
+        raise HTTPException(status_code=403, detail="Full Mode requires the current Viewer region name and corner")
+    candidates = _active_region_binding_candidates_for_parcel(db, parcel_uuid)
+    binding = _select_region_binding_for_context(candidates, name, corner)
+    if binding is not None:
+        _require_scene_binding_build_access(db, binding, identity)
+        return
+    # A binding exists for this parcel or this region, but not for the exact
+    # Viewer context. Never fall back to a parcel ACL when deployment context
+    # is stale, ambiguous, or belongs to a different region corner.
+    same_region = [item for item in candidates if (item.region_name or "").strip().casefold() == name.casefold()]
+    active_parcel_bindings = _active_parcel_bindings(db, parcel_uuid)
+    if same_region or active_parcel_bindings:
+        raise HTTPException(status_code=403, detail="No unambiguous active InRealm binding for this parcel and region context")
+    _require_parcel_build_access(db, parcel_uuid, identity)
 
 
 @router.get("/parcels/{parcel_uuid}/build-permission")
