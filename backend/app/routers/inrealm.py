@@ -1097,7 +1097,7 @@ def rez_scene_for_avatar(
 
 
 class SaveScenePlacementRequest(BaseModel):
-    region_name: str = Field(default="", max_length=128)
+    region_name: str = Field(min_length=1, max_length=128)
     anchor_x: float | None = None
     anchor_y: float | None = None
     anchor_z: float | None = None
@@ -1118,12 +1118,18 @@ def save_scene_placement_and_env(
         raise HTTPException(status_code=404, detail="Scene not found")
 
     updated_binding = None
-    base_q = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
-    binding = None
-    if body.region_name.strip():
-        binding = base_q.filter(RegionBinding.region_name.ilike(body.region_name.strip())).order_by(RegionBinding.id.desc()).first()
+    region_name = body.region_name.strip()
+    if not region_name:
+        raise HTTPException(status_code=403, detail="Full Mode requires an exact active region binding")
+    # Never fall back to another deployment of the same scene: that could
+    # authorize a write using a different parcel's Full Mode grant.
+    binding = db.query(RegionBinding).filter(
+        RegionBinding.scene_id == scene.id,
+        RegionBinding.region_name == region_name,
+        RegionBinding.enabled.is_(True),
+    ).order_by(RegionBinding.id.desc()).first()
     if binding is None:
-        binding = base_q.order_by(RegionBinding.id.desc()).first()
+        raise HTTPException(status_code=403, detail="No active InRealm binding for this exact region")
     # Scene-use/rez eligibility is not Full Mode. Shared placement and
     # environment writes require the current binding's parcel/region build ACL.
     _require_scene_binding_build_access(db, binding, identity)
