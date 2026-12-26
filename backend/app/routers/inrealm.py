@@ -29,8 +29,10 @@ from ..models import (
     InRealmSLInventoryItem,
     RegionBinding,
     RegionOwnerGrant,
+    RevisionAsset,
     Scene,
     SceneAvatarGrant,
+    SceneRevision,
 )
 from ..security import SLIdentity, hash_token, require_owner, require_sl_avatar, new_opaque_id
 
