@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+import inspect
 import unittest
 from unittest.mock import Mock
 
 from fastapi import HTTPException
 
 from backend.app.models import InRealmParcelAccess, RegionBinding, RegionOwnerGrant
+from backend.app.routers import inrealm
 from backend.app.routers.inrealm import _require_parcel_build_access, get_parcel_build_permission, region_owner_set_parcel_access
 from backend.app.routers.inrealm import ParcelAccessUpdate
 from backend.app.security import SLIdentity
@@ -193,6 +195,11 @@ class TestParcelBuildAccess(unittest.TestCase):
         result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "player"), db)
         self.assertFalse(result["canBuild"])
         self.assertEqual(result["role"], "player")
+
+    def test_scene_environment_route_uses_parcel_acl_not_scene_rez_allowlist(self):
+        source = inspect.getsource(inrealm.save_scene_placement_and_env)
+        self.assertIn("_require_scene_binding_build_access(db, binding, identity)", source)
+        self.assertNotIn("_require_scene_rez_avatar", source)
 
     def test_scene_environment_write_requires_parcel_full_mode_acl(self):
         binding = RegionBinding(
