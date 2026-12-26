@@ -199,12 +199,19 @@ class CloudApiEndToEndTests(unittest.TestCase):
                 )
         self.assertEqual(revision.status_code, 201, revision.text)
 
-        published = self.client.patch(
-            f"/api/v1/scenes/{scene_id}",
+        submitted = self.client.post(
+            f"/api/v1/scenes/{scene_id}/submit-review",
             headers=owner_headers,
-            json={"status": "published"},
         )
-        self.assertEqual(published.status_code, 200, published.text)
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.json()["status"], "pending_review")
+        with patch("backend.app.routers.owners.PROVISIONING_KEY", provisioning_key):
+            approved = self.client.post(
+                f"/api/v1/scenes/admin/{scene_id}/approve",
+                headers={"X-InRealm-Provisioning-Key": provisioning_key},
+            )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(approved.json()["status"], "published")
 
         presence = self.client.post(
             "/api/v1/sl/region-presence",
