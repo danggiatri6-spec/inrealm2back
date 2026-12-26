@@ -106,6 +106,14 @@ class MobileStreamModeRelayTests(unittest.IsolatedAsyncioTestCase):
                 {"to": "watcher-1", "mode": "unknown", "applied": True},
             )
 
+    def test_legacy_inrealm_mode_toggle_is_not_a_mobile_command(self) -> None:
+        with self.assertRaises(SignalingError):
+            SignalingHub._validate_control({
+                "command": "toggle_inrealm",
+                "args": {},
+                "seq": 1,
+            })
+
     def test_mobile_chat_command_is_sanitized_for_local_nearby_chat(self) -> None:
         command, args, seq = SignalingHub._validate_control({
             "command": "send_chat",
