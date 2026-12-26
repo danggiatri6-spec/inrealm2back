@@ -249,8 +249,12 @@ def get_parcel_build_permission(
         # only against the exact Viewer region/corner, never by region name alone.
         binding = _active_region_binding_for_parcel_context(db, parcel, region_name, region_corner)
     region_owner = _has_region_owner_grant(db, identity, binding)
-    parcel_owner = bool(access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
-    builder = bool(access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
+    # A region-wide binding (empty parcel_id) is not controlled by an ACL for
+    # one parcel inside that region. Only the exact region-owner grant can
+    # authorize Full Mode against that shared deployment.
+    region_wide_binding = binding is not None and not (binding.parcel_id or "").strip()
+    parcel_owner = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
+    builder = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
     can_build = bool(region_owner or parcel_owner or builder)
     # Ambiguous or region-wide active bindings are still managed; they must
     # never silently open Full Mode when no parcel ACL row exists.
