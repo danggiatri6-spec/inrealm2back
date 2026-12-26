@@ -926,7 +926,11 @@ class SignalingHub:
         if message_type not in WATCHER_RELAY_TYPES:
             raise SignalingError("unknown_message_type", f"Watcher cannot send '{message_type}'")
         if message_type == "control":
-            if not conn.allow_control or not channel.allow_control:
+            command = payload.get("command")
+            # Nearby public chat is a communication feature, not avatar control.
+            # Keep it available to a ticket-authorized watcher while movement,
+            # camera, picking and object actions remain separately opt-in.
+            if command != "send_chat" and (not conn.allow_control or not channel.allow_control):
                 raise SignalingError("control_disabled", "Mobile control is disabled for this session")
             if not self.allow_control_message(conn):
                 raise SignalingError("control_rate_limited", "Mobile control rate limit exceeded")
