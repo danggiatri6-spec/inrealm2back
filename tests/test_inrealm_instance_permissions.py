@@ -48,7 +48,8 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         db = Mock()
         binding_query = Mock()
         binding_query.filter.return_value = binding_query
-        binding_query.one_or_none.return_value = RegionBinding(
+        binding_query.order_by.return_value = binding_query
+        binding_query.all.return_value = [RegionBinding(
             id=1,
             gateway_id="gateway-1",
             scene_id="scene-1",
@@ -56,7 +57,7 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
             region_name="Test Region",
             region_corner="<0, 0, 0>",
             enabled=True,
-        )
+        )]
         scene_query = Mock()
         scene_query.filter.return_value = scene_query
         scene_query.one_or_none.return_value = inrealm.Scene(
@@ -90,11 +91,12 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         db = Mock()
         binding_query = Mock()
         binding_query.filter.return_value = binding_query
-        binding_query.one_or_none.return_value = inrealm.RegionBinding(
+        binding_query.order_by.return_value = binding_query
+        binding_query.all.return_value = [inrealm.RegionBinding(
             id=1, gateway_id="gateway-1", scene_id="scene-1",
             parcel_id=self.row.parcel_uuid, region_name="Test Region",
             region_corner="<0, 0, 0>", enabled=True,
-        )
+        )]
         scene_query = Mock()
         scene_query.filter.return_value = scene_query
         scene_query.one_or_none.return_value = None
@@ -113,7 +115,8 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         db = Mock()
         binding_query = Mock()
         binding_query.filter.return_value = binding_query
-        binding_query.one_or_none.return_value = None
+        binding_query.order_by.return_value = binding_query
+        binding_query.all.return_value = []
         db.query.return_value = binding_query
 
         result = inrealm.list_parcel_instances(
