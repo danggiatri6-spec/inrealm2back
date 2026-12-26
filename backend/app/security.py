@@ -62,7 +62,7 @@ def require_owner(
         return credential.owner_id
     env_owner_key = os.getenv("INREALM_OWNER_API_KEY", "").strip()
     if env_owner_key and hmac.compare_digest(token, env_owner_key):
-        return "owner-admin"
+        return "local-owner"
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked owner credentials")
 
 
