@@ -24,6 +24,27 @@ class MobileStreamModeRelayTests(unittest.TestCase):
         with self.assertRaises(SignalingError):
             SignalingHub._watcher_out("set_mode", "watcher-1", {"mode": "paused_forever"})
 
+    def test_publisher_mode_and_viewport_acknowledgements_are_relayable(self) -> None:
+        self.assertEqual(
+            SignalingHub._publisher_out(
+                "set_mode_result",
+                {"to": "watcher-1", "mode": "voice_only", "applied": True},
+            ),
+            {"to": "watcher-1", "mode": "voice_only", "applied": True},
+        )
+        self.assertEqual(
+            SignalingHub._publisher_out(
+                "set_viewport_result",
+                {"to": "watcher-1", "width": 720, "height": 1280, "applied": True},
+            ),
+            {"to": "watcher-1", "width": 720, "height": 1280, "applied": True},
+        )
+        with self.assertRaises(SignalingError):
+            SignalingHub._publisher_out(
+                "set_mode_result",
+                {"to": "watcher-1", "mode": "unknown", "applied": True},
+            )
+
     def test_watcher_viewport_requires_even_bounded_dimensions(self) -> None:
         self.assertEqual(
             SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 720, "height": 1280}),
