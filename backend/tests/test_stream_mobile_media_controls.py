@@ -33,7 +33,6 @@ class MobileStreamModeRelayTests(unittest.IsolatedAsyncioTestCase):
             allow_control=False,
         )
 
-        await hub.relay_from_watcher(")
         await hub.relay_from_watcher(watcher, "control", {
             "command": "send_chat",
             "args": {"channel": "local", "target_id": "", "text": "Hello"},
