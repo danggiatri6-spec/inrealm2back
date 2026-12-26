@@ -55,6 +55,10 @@ class MobileStreamModeRelayTests(unittest.TestCase):
         self.assertEqual(args, {"channel": "local", "target_id": "", "text": "Hello from mobile"})
         self.assertEqual(seq, 7)
 
+    def test_media_capabilities_event_is_relayable_to_watchers(self) -> None:
+        event = {"event_type": "media_capabilities", "data": {"audio_downlink": False}}
+        self.assertEqual(SignalingHub._publisher_out("control_event", event), event)
+
     def test_chat_event_is_relayable_to_watchers(self) -> None:
         event = {"event_type": "chat_event", "data": {"sender_name": "Resident", "text": "Hello"}}
         self.assertEqual(SignalingHub._publisher_out("control_event", event), event)
