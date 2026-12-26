@@ -64,6 +64,7 @@ QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
 PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "control_event"})
 WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
 MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
+MOBILE_CHAT_COMMANDS = frozenset({"send_chat"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
 MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
 MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack"})
@@ -917,7 +918,10 @@ class SignalingHub:
         if message_type not in WATCHER_RELAY_TYPES:
             raise SignalingError("unknown_message_type", f"Watcher cannot send '{message_type}'")
         if message_type == "control":
-            if not conn.allow_control or not channel.allow_control:
+            command, _, _ = self._validate_control(payload)
+            # Nearby text chat is a communication feature, not avatar movement
+            # control. Keep it available when touch/gameplay control is disabled.
+            if command not in MOBILE_CHAT_COMMANDS and (not conn.allow_control or not channel.allow_control):
                 raise SignalingError("control_disabled", "Mobile control is disabled for this session")
             if not self.allow_control_message(conn):
                 raise SignalingError("control_rate_limited", "Mobile control rate limit exceeded")
