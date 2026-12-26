@@ -155,6 +155,41 @@ def _require_parcel_build_access(
     raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
 
 
+def _resolve_scene_region_binding(
+    db: Session,
+    scene_id: str,
+    region_name: str,
+    region_corner: str,
+) -> RegionBinding | None:
+    candidates = db.query(RegionBinding).filter(
+        RegionBinding.scene_id == scene_id,
+        RegionBinding.region_name == region_name,
+        RegionBinding.enabled.is_(True),
+    ).order_by(RegionBinding.id.desc()).all()
+    if not candidates:
+        return None
+    requested_corner = _normalize_region_corner(region_corner)
+    if region_corner.strip():
+        matches = [
+            item for item in candidates
+            if not (item.region_corner or "").strip()
+            or _normalize_region_corner(item.region_corner) == requested_corner
+        ]
+    else:
+        # Older clients may omit the corner. Permit only a single unambiguous
+        # region scope; never select a different deployment by recency alone.
+        scopes = {_normalize_region_corner(item.region_corner or "") for item in candidates}
+        if len(scopes) != 1:
+            return None
+        matches = candidates
+    if not matches:
+        return None
+    return max(
+        matches,
+        key=lambda item: (int(bool((item.region_corner or "").strip())), item.id),
+    )
+
+
 def _require_scene_binding_build_access(
     db: Session,
     binding: RegionBinding | None,
@@ -1178,6 +1213,7 @@ def rez_scene_for_avatar(
 
 class SaveScenePlacementRequest(BaseModel):
     region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(default="", max_length=128)
     anchor_x: float | None = None
     anchor_y: float | None = None
     anchor_z: float | None = None
@@ -1199,17 +1235,14 @@ def save_scene_placement_and_env(
 
     updated_binding = None
     region_name = body.region_name.strip()
+    region_corner = body.region_corner.strip()
     if not region_name:
         raise HTTPException(status_code=403, detail="Full Mode requires an exact active region binding")
-    # Never fall back to another deployment of the same scene: that could
-    # authorize a write using a different parcel's Full Mode grant.
-    binding = db.query(RegionBinding).filter(
-        RegionBinding.scene_id == scene.id,
-        RegionBinding.region_name == region_name,
-        RegionBinding.enabled.is_(True),
-    ).order_by(RegionBinding.id.desc()).first()
+    # Resolve the exact region corner when available; an omitted corner is
+    # accepted only when all active deployments share one unambiguous scope.
+    binding = _resolve_scene_region_binding(db, scene.id, region_name, region_corner)
     if binding is None:
-        raise HTTPException(status_code=403, detail="No active InRealm binding for this exact region")
+        raise HTTPException(status_code=403, detail="No unambiguous active InRealm binding for this exact region/corner")
     # Scene-use/rez eligibility is not Full Mode. Shared placement and
     # environment writes require the current binding's parcel/region build ACL.
     _require_scene_binding_build_access(db, binding, identity)
