@@ -143,10 +143,16 @@ class MobileStreamModeRelayTests(unittest.IsolatedAsyncioTestCase):
             SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 1280, "height": 720}),
             {"from": "watcher-1", "width": 1280, "height": 720},
         )
+        self.assertEqual(
+            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 320, "height": 180}),
+            {"from": "watcher-1", "width": 320, "height": 180},
+        )
         for invalid in (
             {"width": True, "height": 720},
             {"width": 721, "height": 1280},
             {"width": 200, "height": 1280},
+            {"width": 320, "height": 178},
+            {"width": 320, "height": 181},
             {"width": 1922, "height": 720},
         ):
             with self.subTest(invalid=invalid):
