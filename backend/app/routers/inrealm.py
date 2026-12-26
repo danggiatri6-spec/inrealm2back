@@ -1467,47 +1467,6 @@ def rez_scene_for_avatar(
             ),
         )
 
-    # Atomically disable any previous active binding for this scene elsewhere,
-    # AND disable any OTHER scene's active binding on the same region/parcel (or wildcard)
-    # so the scene you just rezzed is the active one when you leave and return.
-    existing_rows = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id).all()
-    unbound: list[dict[str, Any]] = []
-    target_row: RegionBinding | None = None
-    for row in existing_rows:
-        same_target = (
-            (row.region_name or "").strip().lower() == target_region.lower()
-            and (row.parcel_id or "").strip().lower() == target_parcel.lower()
-        )
-        if same_target:
-            target_row = row
-        elif row.enabled:
-            row.enabled = False
-            unbound.append({
-                "id": row.id,
-                "region_name": row.region_name,
-                "parcel_id": row.parcel_id,
-            })
-
-    other_active = (
-        db.query(RegionBinding)
-        .filter(RegionBinding.scene_id != scene.id, RegionBinding.enabled.is_(True))
-        .all()
-    )
-    for row in other_active:
-        row_region = (row.region_name or "").strip().lower()
-        row_parcel = (row.parcel_id or "").strip().lower()
-        same_slot = (
-            (row_region == target_region.lower() or row_region == "")
-            and (row_parcel == target_parcel.lower() or row_parcel == "")
-        )
-        if same_slot:
-            row.enabled = False
-            unbound.append({
-                "id": row.id,
-                "region_name": row.region_name,
-                "parcel_id": row.parcel_id,
-            })
-
     # Determine whether the request carries an explicit placement override or defaults.
     is_default_zero_placement = (
         body.placement_mode == "parcel_center"
@@ -1548,6 +1507,65 @@ def rez_scene_for_avatar(
                         saved_fixed_alt = pz
             except Exception:
                 pass
+
+    # Atomically disable any previous active binding for this scene elsewhere,
+    # AND disable any OTHER scene's active binding owned by THIS SAME avatar/gateway
+    # on the same region/parcel AND same floor altitude (< 25m).
+    # Different avatars (e.g. marisafeila and fashiona) or different sky floors
+    # remain active simultaneously; the Viewer displays the nearest layer beneath each avatar.
+    existing_rows = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id).all()
+    unbound: list[dict[str, Any]] = []
+    target_row: RegionBinding | None = None
+    for row in existing_rows:
+        same_target = (
+            (row.region_name or "").strip().lower() == target_region.lower()
+            and (row.parcel_id or "").strip().lower() == target_parcel.lower()
+        )
+        if same_target:
+            target_row = row
+        elif row.enabled:
+            row.enabled = False
+            unbound.append({
+                "id": row.id,
+                "region_name": row.region_name,
+                "parcel_id": row.parcel_id,
+            })
+
+    target_alt = float(
+        saved_fixed_alt
+        if saved_fixed_alt is not None
+        else (
+            target_row.fixed_altitude_m
+            if (target_row is not None and is_default_zero_placement and target_row.fixed_altitude_m is not None)
+            else (target_row.anchor_z if (target_row is not None and is_default_zero_placement) else saved_az)
+        )
+    )
+    other_active = (
+        db.query(RegionBinding)
+        .filter(
+            RegionBinding.scene_id != scene.id,
+            RegionBinding.gateway_id == gw_id,
+            RegionBinding.enabled.is_(True),
+        )
+        .all()
+    )
+    for row in other_active:
+        row_region = (row.region_name or "").strip().lower()
+        row_parcel = (row.parcel_id or "").strip().lower()
+        same_slot = (
+            (row_region == target_region.lower() or row_region == "")
+            and (row_parcel == target_parcel.lower() or row_parcel == "")
+        )
+        if not same_slot:
+            continue
+        row_alt = float(row.fixed_altitude_m if row.fixed_altitude_m is not None else (row.anchor_z or 0.0))
+        if abs(row_alt - target_alt) < 25.0:
+            row.enabled = False
+            unbound.append({
+                "id": row.id,
+                "region_name": row.region_name,
+                "parcel_id": row.parcel_id,
+            })
 
     if target_row is None:
         target_row = RegionBinding(
@@ -2289,3 +2307,76 @@ def save_as_private_scene(
         "status": "published",
         "current_revision": 1,
     }
+
+
+def _delete_private_scene_impl(scene_id: str, identity: SLIdentity, db: Session) -> dict[str, Any]:
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    if scene.visibility not in {"private", "unlisted"}:
+        raise HTTPException(status_code=403, detail="Only private scenes can be deleted here")
+
+    grant = (
+        db.query(SceneAvatarGrant)
+        .filter(
+            SceneAvatarGrant.scene_id == scene.id,
+            SceneAvatarGrant.avatar_uuid == identity.avatar_uuid,
+            SceneAvatarGrant.enabled.is_(True),
+        )
+        .one_or_none()
+    )
+    if grant is None:
+        raise HTTPException(status_code=403, detail="You do not have permission to delete this private scene")
+
+    grant.enabled = False
+
+    # Disable any active bindings belonging to this avatar's gateway (or all if no other grants remain)
+    remaining_grants = (
+        db.query(SceneAvatarGrant)
+        .filter(
+            SceneAvatarGrant.scene_id == scene.id,
+            SceneAvatarGrant.enabled.is_(True),
+        )
+        .count()
+    )
+    gw_id = _avatar_gateway_id(db, identity)
+    disabled_bindings = 0
+    bindings_q = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
+    if remaining_grants > 0:
+        bindings_q = bindings_q.filter(RegionBinding.gateway_id == gw_id)
+    for b in bindings_q.all():
+        b.enabled = False
+        disabled_bindings += 1
+
+    if remaining_grants == 0:
+        scene.status = "archived"
+
+    db.commit()
+    return {
+        "ok": True,
+        "scene_id": scene.id,
+        "title": scene.title,
+        "status": scene.status,
+        "disabled_bindings": disabled_bindings,
+        "remaining_grants": remaining_grants,
+    }
+
+
+@router.delete("/scenes/{scene_id}")
+def delete_private_scene_for_avatar(
+    scene_id: str,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete (archive + unbind) a private scene owned/granted to the requesting SL avatar."""
+    return _delete_private_scene_impl(scene_id, identity, db)
+
+
+@router.post("/scenes/{scene_id}/delete")
+def delete_private_scene_post_for_avatar(
+    scene_id: str,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """POST alias for deleting a private scene (used by SL Viewer HTTP client)."""
+    return _delete_private_scene_impl(scene_id, identity, db)
