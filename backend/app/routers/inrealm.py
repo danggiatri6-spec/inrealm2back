@@ -2128,6 +2128,69 @@ def pay_for_additional_parcel(
     }
 
 
+class DirectPayRequest(BaseModel):
+    amount_linden: int = Field(ge=1, le=1000000)
+    region_name: str = Field(default="", max_length=128)
+    parcel_uuid: str = Field(default="", max_length=64)
+
+
+@router.post("/parcels/direct-pay")
+def record_direct_viewer_pay(
+    body: DirectPayRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Bind the paying SL avatar, credit L$, unlock parcel access, and return their Viewer Key."""
+    from sqlalchemy import text
+    import base64
+    from ..security import INREALM_VIEWER_SECRET
+
+    avatar_name = (identity.username or identity.avatar_uuid).strip()
+    row = _get_allowed_avatar_row(db, identity)
+    gw_id = _avatar_gateway_id(db, identity)
+    active_count = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
+        .count()
+    )
+    if row is None:
+        row = InRealmSceneAllowedAvatar(
+            avatar_name=avatar_name,
+            label=f"Viewer direct pay ({identity.avatar_uuid[:8]})",
+            price_linden_per_week_scene=65,
+            max_concurrent_scenes=1,
+            paid_balance_linden=body.amount_linden,
+            auto_bill_enabled=True,
+            last_billed_at=datetime.now(timezone.utc),
+        )
+        db.add(row)
+    else:
+        row.paid_balance_linden = int(row.paid_balance_linden or 0) + body.amount_linden
+        if active_count >= max(1, int(row.max_concurrent_scenes or 1)):
+            row.max_concurrent_scenes = active_count + 1
+        row.last_billed_at = datetime.now(timezone.utc)
+
+    # Clear any trial timer so paid user is never auto-derezzed.
+    _ensure_trial_table(db)
+    db.execute(text("DELETE FROM inrealm_scene_trials WHERE avatar_uuid = :u"), {"u": identity.avatar_uuid})
+    db.commit()
+    db.refresh(row)
+
+    viewer_key = ""
+    if INREALM_VIEWER_SECRET:
+        viewer_key = INREALM_VIEWER_SECRET
+    return {
+        "ok": True,
+        "avatar_name": row.avatar_name,
+        "avatar_uuid": identity.avatar_uuid,
+        "credited_linden": body.amount_linden,
+        "paid_balance_linden": row.paid_balance_linden,
+        "max_concurrent_scenes": row.max_concurrent_scenes,
+        "price_linden_per_week_scene": row.price_linden_per_week_scene,
+        "viewer_key": viewer_key,
+    }
+
+
 class SavePrivateSceneRequest(BaseModel):
     title: str = Field(min_length=1, max_length=128)
     source_scene_id: str = Field(default="", max_length=128)
