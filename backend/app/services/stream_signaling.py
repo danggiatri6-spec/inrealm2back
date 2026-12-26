@@ -63,11 +63,10 @@ CLOSE_HEARTBEAT_TIMEOUT = 1001
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30", "portrait480p24", "portrait720p30"})
 PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "set_mode_result", "set_viewport_result", "control_event"})
 WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
-MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat"})
-MOBILE_CHAT_COMMANDS = frozenset({"send_chat"})
-# Remote pay is deliberately excluded: payment requires explicit local confirmation.
-MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
-MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack", "media_capabilities"})
+MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "request_friends"})
+MOBILE_CHAT_COMMANDS = frozenset({"send_chat", "request_friends"})
+MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit", "pay"})
+MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack", "media_capabilities", "friends_list", "im_message"})
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _CHAT_CHANNEL_RE = re.compile(r"^-?\d{1,9}$")
 CANDIDATE_KEYS = frozenset({"candidate", "sdpMid", "sdpMLineIndex", "usernameFragment"})
@@ -856,11 +855,13 @@ class SignalingHub:
                 raise SignalingError("invalid_control", "chat text length invalid")
             if not text.strip() or any(ch in text for ch in ("\x00", "\r", "\n")):
                 raise SignalingError("invalid_control", "chat text contains forbidden control characters")
-            if not isinstance(channel, str) or (channel not in ("", "local") and not _CHAT_CHANNEL_RE.match(channel)):
+            if not isinstance(channel, str) or (channel not in ("", "local", "im") and not _CHAT_CHANNEL_RE.match(channel)):
                 raise SignalingError("invalid_control", "chat channel invalid")
             if not isinstance(target_id, str) or (target_id != "" and not _SAFE_ID_RE.match(target_id)):
                 raise SignalingError("invalid_control", "chat target_id invalid")
             clean = {"channel": channel, "target_id": target_id, "text": text}
+        elif command == "request_friends":
+            clean = {}
         else:
             raise SignalingError("control_type_denied", "Unsupported mobile control command")
 
