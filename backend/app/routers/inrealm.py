@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import Header, APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.orm import Session
 
@@ -1143,4 +1143,79 @@ def save_scene_placement_and_env(
         "scene_id": scene.id,
         "avatar_name": identity.username,
         "binding": _binding_summary(updated_binding) if updated_binding else None,
+    }
+
+
+class TerminalPaymentRequest(BaseModel):
+    external_tx_id: str = Field(min_length=4, max_length=128)
+    avatar_uuid: str = Field(min_length=8, max_length=64)
+    avatar_name: str = Field(min_length=1, max_length=128)
+    amount_linden: int = Field(ge=1, le=1000000)
+    plan: str = Field(default="rez_7d", max_length=32)
+
+
+_SEEN_TERMINAL_TX_IDS: set[str] = set()
+
+
+@router.post("/provisioning/terminal-payment")
+def provisioning_terminal_payment(
+    body: TerminalPaymentRequest,
+    db: Session = Depends(get_db),
+    x_provisioning_key: str | None = Header(default=None, alias="X-Provisioning-Key"),
+) -> dict[str, Any]:
+    """Receive an authenticated L$ payment callback from the owner's in-world SL payment terminal."""
+    from ..config import PROVISIONING_KEY
+    import hmac, os
+
+    if not PROVISIONING_KEY or not x_provisioning_key or not hmac.compare_digest(x_provisioning_key.strip(), PROVISIONING_KEY):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid provisioning key")
+
+    tx_id = body.external_tx_id.strip()
+    norm = _normalize_avatar_name(body.avatar_name)
+    if not norm:
+        raise HTTPException(status_code=400, detail="Invalid avatar_name")
+
+    if tx_id in _SEEN_TERMINAL_TX_IDS:
+        row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+        return {
+            "ok": True,
+            "duplicate": True,
+            "avatar_name": norm,
+            "plan": body.plan,
+            "paid_balance_linden": int(row.paid_balance_linden or 0) if row else 0,
+            "viewer_key": os.getenv("INREALM_VIEWER_SECRET", "").strip(),
+        }
+
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        row = InRealmSceneAllowedAvatar(
+            avatar_name=norm,
+            enabled=True,
+            max_concurrent_scenes=1,
+            weekly_cost_linden=100,
+            paid_balance_linden=int(body.amount_linden),
+            auto_bill_enabled=True,
+        )
+        db.add(row)
+    else:
+        row.enabled = True
+        row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(body.amount_linden)
+
+    # Re-enable any paused bindings for this avatar on rez plan payment
+    if body.plan.startswith("rez_"):
+        db.query(RegionBinding).filter(RegionBinding.enabled.is_(False)).all()
+
+    db.commit()
+    db.refresh(row)
+    if len(_SEEN_TERMINAL_TX_IDS) > 5000:
+        _SEEN_TERMINAL_TX_IDS.clear()
+    _SEEN_TERMINAL_TX_IDS.add(tx_id)
+
+    return {
+        "ok": True,
+        "duplicate": False,
+        "avatar_name": row.avatar_name,
+        "plan": body.plan,
+        "paid_balance_linden": int(row.paid_balance_linden or 0),
+        "viewer_key": os.getenv("INREALM_VIEWER_SECRET", "").strip(),
     }
