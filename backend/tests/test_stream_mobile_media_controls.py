@@ -67,7 +67,6 @@ class MobileStreamModeRelayTests(unittest.IsolatedAsyncioTestCase):
             })
         self.assertEqual(error.exception.code, "control_disabled")
 
-class MobileStreamModeRelayTests(unittest.TestCase):
     def test_watcher_mode_is_validated_and_forwarded(self) -> None:
         self.assertEqual(
             SignalingHub._watcher_out("set_mode", "watcher-1", {"mode": "voice_only"}),
