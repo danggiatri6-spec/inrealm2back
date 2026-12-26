@@ -62,7 +62,7 @@ CLOSE_HEARTBEAT_TIMEOUT = 1001
 
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
 PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "control_event"})
-WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "bye", "control"})
+WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
 MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
 MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
@@ -854,6 +854,19 @@ class SignalingHub:
             if seq is not None:
                 out["seq"] = seq
             return out
+        if message_type == "set_mode":
+            mode = payload.get("mode")
+            if mode not in {"video", "voice_only", "text_only"}:
+                raise SignalingError("invalid_stream_mode", "mode must be video, voice_only, or text_only")
+            return {"from": client_id, "mode": mode}
+        if message_type == "set_viewport":
+            width, height = payload.get("width"), payload.get("height")
+            if (isinstance(width, bool) or not isinstance(width, int)
+                    or isinstance(height, bool) or not isinstance(height, int)
+                    or not (320 <= width <= 1920 and 320 <= height <= 1920)
+                    or width % 2 or height % 2):
+                raise SignalingError("invalid_viewport", "width and height must be even integers from 320 to 1920")
+            return {"from": client_id, "width": width, "height": height}
         return {"from": client_id}  # bye
 
     async def relay_from_publisher(self, conn: Connection, message_type: str, payload: dict[str, Any]) -> None:
