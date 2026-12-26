@@ -1112,8 +1112,7 @@ def save_scene_placement_and_env(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Save scene anchor/yaw and shared environment settings using SL identity HMAC (no gateway token)."""
-    _require_scene_rez_avatar(db, identity)
+    """Save shared scene placement/environment using the verified Viewer session and parcel Full Mode ACL."""
     scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
