@@ -1362,12 +1362,23 @@ def list_rezzable_scenes(
         ]
         private_scenes = (
             db.query(Scene)
-            .filter(Scene.id.in_(granted_ids), Scene.visibility.in_(["private", "unlisted"]))
+            .filter(
+                Scene.id.in_(granted_ids),
+                Scene.status == "published",
+                Scene.visibility.in_(["private", "unlisted"]),
+            )
             .order_by(Scene.updated_at.desc())
             .all()
             if granted_ids
             else []
         )
+        # Enforce strict per-avatar ownership for avatar-saved private scenes
+        # (so marisafeila never sees fashiona's private scenes and vice versa).
+        my_owner_key = f"avatar:{identity.avatar_uuid}"
+        private_scenes = [
+            s for s in private_scenes
+            if not (s.owner_id or "").startswith("avatar:") or s.owner_id == my_owner_key
+        ]
         seen_ids: set[str] = set()
         scenes = []
         for candidate in [*private_scenes, *public_scenes]:
