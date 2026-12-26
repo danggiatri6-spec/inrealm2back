@@ -4,6 +4,7 @@ import unittest
 
 from app.services.stream_signaling import (
     MOBILE_CHAT_COMMANDS,
+    MOBILE_CONTROL_COMMANDS,
     MOBILE_CONTROL_EVENTS,
     PUBLISHER_RELAY_TYPES,
     QUALITY_PRESETS,
@@ -49,6 +50,20 @@ class MobileStreamModeRelayTests(unittest.TestCase):
             {"width": 720, "height": 1280, "applied": True, "native_viewer_queued": True},
         )
 
+    def test_viewport_accepts_minimum_phone_portrait_height(self) -> None:
+        self.assertEqual(
+            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 320, "height": 180}),
+            {"from": "watcher-1", "width": 320, "height": 180},
+        )
+
+    def test_mobile_control_allowlist_excludes_inrealm_mode_toggle(self) -> None:
+        self.assertNotIn("toggle_inrealm", MOBILE_CONTROL_COMMANDS)
+        with self.assertRaises(SignalingError) as raised:
+            SignalingHub._validate_control({
+                "command": "toggle_inrealm", "args": {"enabled": True},
+            })
+        self.assertEqual(raised.exception.code, "control_type_denied")
+
     def test_set_mode_rejects_unknown_and_non_string_modes(self) -> None:
         for mode in ("chat_only", {"unexpected": "object"}, ["video"]):
             with self.subTest(mode=mode):
@@ -58,13 +73,14 @@ class MobileStreamModeRelayTests(unittest.TestCase):
 
     def test_viewport_requires_even_bounded_dimensions(self) -> None:
         self.assertEqual(
-            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 720, "height": 1280}),
-            {"from": "watcher-1", "width": 720, "height": 1280},
+            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 720, "height": 180}),
+            {"from": "watcher-1", "width": 720, "height": 180},
         )
         for payload in (
             {"width": 721, "height": 1280},
             {"width": True, "height": 1280},
             {"width": 4000, "height": 1280},
+            {"width": 720, "height": 178},
             {"width": 720, "height": 100},
         ):
             with self.subTest(payload=payload):
