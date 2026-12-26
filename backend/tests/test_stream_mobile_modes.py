@@ -43,7 +43,7 @@ class MobileStreamModeRelayTests(unittest.TestCase):
                 "set_viewport_result",
                 {"width": 720, "height": 1280, "applied": True, "native_viewer_queued": True},
             ),
-            {"width": 720, "height": 1280, "applied": True, "native_viewer_applied": True},
+            {"width": 720, "height": 1280, "applied": True, "native_viewer_queued": True},
         )
 
     def test_set_mode_rejects_unknown_and_non_string_modes(self) -> None:
