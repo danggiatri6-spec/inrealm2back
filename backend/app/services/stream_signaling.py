@@ -760,7 +760,7 @@ class SignalingHub:
             width = payload.get("width")
             height = payload.get("height")
             applied = payload.get("applied")
-            native_viewer_applied = payload.get("native_viewer_applied", False)
+            native_viewer_queued = payload.get("native_viewer_applied", False)
             valid = (
                 isinstance(width, int) and not isinstance(width, bool)
                 and isinstance(height, int) and not isinstance(height, bool)
