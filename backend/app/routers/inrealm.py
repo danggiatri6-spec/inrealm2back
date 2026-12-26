@@ -320,7 +320,7 @@ def get_parcel_build_permission(
     can_build = bool(region_owner or parcel_owner or builder)
     # Ambiguous or region-wide active bindings are still managed; they must
     # never silently open Full Mode when no parcel ACL row exists.
-    managed = bool(access is not None or active_bindings or binding is not None)
+    managed = bool(access is not None or active_bindings or region_candidates or binding is not None)
     role = "region_owner" if region_owner else "parcel_owner" if parcel_owner else "builder" if builder else "player"
     return {
         "parcelUuid": parcel,
