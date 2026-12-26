@@ -760,16 +760,21 @@ class SignalingHub:
             width = payload.get("width")
             height = payload.get("height")
             applied = payload.get("applied")
+            native_viewer_applied = payload.get("native_viewer_applied", False)
             valid = (
                 isinstance(width, int) and not isinstance(width, bool)
                 and isinstance(height, int) and not isinstance(height, bool)
                 and 320 <= width <= 1920 and 320 <= height <= 1920
                 and width % 2 == 0 and height % 2 == 0
                 and isinstance(applied, bool)
+                and isinstance(native_viewer_applied, bool)
             )
             if not valid:
-                raise SignalingError("invalid_viewport", "set_viewport_result requires even bounded dimensions and boolean applied")
-            return {"width": width, "height": height, "applied": applied}
+                raise SignalingError("invalid_viewport", "set_viewport_result requires even bounded dimensions and boolean applied flags")
+            return {
+                "width": width, "height": height, "applied": applied,
+                "native_viewer_applied": native_viewer_applied,
+            }
         if message_type == "control_event":
             event_type = payload.get("event_type")
             data = payload.get("data")
