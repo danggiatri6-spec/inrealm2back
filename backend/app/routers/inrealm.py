@@ -998,6 +998,16 @@ def _avatar_is_authorized_for_scenes(db: Session, identity: SLIdentity) -> bool:
     return _normalize_avatar_name(identity.username) in allowed
 
 
+def _get_allowed_avatar_row(db: Session, identity: SLIdentity) -> InRealmSceneAllowedAvatar | None:
+    target = _normalize_avatar_name(identity.username)
+    if not target:
+        return None
+    for row in db.query(InRealmSceneAllowedAvatar).all():
+        if _normalize_avatar_name(row.avatar_name) == target:
+            return row
+    return None
+
+
 def _require_scene_rez_avatar(db: Session, identity: SLIdentity) -> None:
     if not _avatar_is_authorized_for_scenes(db, identity):
         raise HTTPException(
@@ -1266,6 +1276,32 @@ def rez_scene_for_avatar(
         _require_parcel_build_access(db, target_parcel, identity)
 
     gw_id = _avatar_gateway_id(db, identity)
+
+    # Enforce per-user parcel quota (default 1 parcel per user).
+    # Switching scenes on an ALREADY active parcel is free; rezzing on a NEW parcel
+    # requires either 'Change Parcel' (move) or 'Pay for This Parcel' (increase quota).
+    allowed_row = _get_allowed_avatar_row(db, identity)
+    max_parcels = max(1, int(allowed_row.max_concurrent_scenes or 1)) if allowed_row is not None else 1
+    weekly_cost = int(allowed_row.price_linden_per_week_scene or 65) if allowed_row is not None else 65
+    active_gw_bindings = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
+        .all()
+    )
+    active_slots = {
+        ((b.region_name or "").strip().lower(), (b.parcel_id or "").strip().lower())
+        for b in active_gw_bindings
+    }
+    target_slot = (target_region.lower(), target_parcel.lower())
+    if target_slot not in active_slots and len(active_slots) >= max_parcels:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=(
+                f"Parcel limit reached ({len(active_slots)}/{max_parcels} active parcel). "
+                f"Click 'Change Parcel' to move your active scene here, or 'Pay for This Parcel' "
+                f"(L${weekly_cost}/week) to add another parcel."
+            ),
+        )
 
     # Atomically disable any previous active binding for this scene elsewhere,
     # AND disable any OTHER scene's active binding on the same region/parcel (or wildcard)
@@ -1812,6 +1848,116 @@ def _send_resend_payment_email(
     except Exception as exc:
         log.warning("Failed to send payment email to %s: %s", to_email, exc)
         return False
+
+
+class ParcelSlotRequest(BaseModel):
+    region_name: str = Field(default="", max_length=128)
+    region_corner: str = Field(default="", max_length=128)
+    parcel_uuid: str = Field(default="", max_length=64)
+
+
+@router.post("/parcels/change")
+def change_active_parcel(
+    body: ParcelSlotRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Move the avatar's active scene binding from an old parcel to the current parcel (free)."""
+    _require_scene_rez_avatar(db, identity)
+    target_region = body.region_name.strip()
+    target_parcel = _parcel_uuid(body.parcel_uuid) if body.parcel_uuid.strip() else ""
+    if not target_region:
+        raise HTTPException(status_code=400, detail="region_name is required")
+
+    gw_id = _avatar_gateway_id(db, identity)
+    current = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
+        .order_by(RegionBinding.id.desc())
+        .first()
+    )
+    if current is None:
+        return {
+            "ok": True,
+            "moved": False,
+            "region_name": target_region,
+            "parcel_id": target_parcel,
+            "message": "No active parcel yet; you can Rez Scene directly on this parcel.",
+        }
+
+    old_region = current.region_name
+    old_parcel = current.parcel_id
+    # Disable any conflicting enabled binding on the target slot.
+    for other in (
+        db.query(RegionBinding)
+        .filter(RegionBinding.id != current.id, RegionBinding.enabled.is_(True))
+        .all()
+    ):
+        o_reg = (other.region_name or "").strip().lower()
+        o_par = (other.parcel_id or "").strip().lower()
+        if (o_reg == target_region.lower() or o_reg == "") and (o_par == target_parcel.lower() or o_par == ""):
+            other.enabled = False
+
+    current.region_name = target_region
+    current.region_corner = body.region_corner.strip()
+    current.parcel_id = target_parcel
+    db.commit()
+    db.refresh(current)
+    return {
+        "ok": True,
+        "moved": True,
+        "scene_id": current.scene_id,
+        "from_region": old_region,
+        "from_parcel": old_parcel,
+        "to_region": current.region_name,
+        "to_parcel": current.parcel_id,
+        "binding": _binding_summary(current),
+    }
+
+
+@router.post("/parcels/pay-slot")
+def pay_for_additional_parcel(
+    body: ParcelSlotRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Pay L$ from the user's InRealm scene balance to unlock +1 concurrent parcel slot."""
+    _require_scene_rez_avatar(db, identity)
+    row = _get_allowed_avatar_row(db, identity)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="No L$ balance record found. Please top up at the pink InRealm ATM first.",
+        )
+    cost = max(0, int(row.price_linden_per_week_scene or 65))
+    balance = int(row.paid_balance_linden or 0)
+    if balance < cost:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"Insufficient L$ balance (need L${cost}, have L${balance}). Please top up at the pink InRealm ATM first.",
+        )
+
+    row.paid_balance_linden = balance - cost
+    row.max_concurrent_scenes = max(1, int(row.max_concurrent_scenes or 1)) + 1
+    row.last_billed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+
+    gw_id = _avatar_gateway_id(db, identity)
+    active_count = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
+        .count()
+    )
+    return {
+        "ok": True,
+        "charged_linden": cost,
+        "paid_balance_linden": row.paid_balance_linden,
+        "max_concurrent_scenes": row.max_concurrent_scenes,
+        "active_parcels": active_count,
+        "region_name": body.region_name.strip(),
+        "parcel_id": body.parcel_uuid.strip(),
+    }
 
 
 class SavePrivateSceneRequest(BaseModel):
