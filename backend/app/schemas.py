@@ -240,6 +240,8 @@ class RegionSceneLayerOut(BaseModel):
     rotation_yaw_deg: float = 0.0
     elevation_mode: str = "parcel_ground"
     fixed_altitude_m: float | None = None
+    env_settings: dict[str, Any] = {}
+    audio_stream_url: str = ""
     hide_outside_parcel: bool
     manifest: dict[str, Any]
     assets: list[AssetGrantOut]
