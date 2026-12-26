@@ -150,7 +150,7 @@ class TestParcelBuildAccess(unittest.TestCase):
         binding_query.all.return_value = [RegionBinding(
             id=1, gateway_id="gateway-1", scene_id="scene-1",
             parcel_id=PARCEL, region_name="Test Region",
-            region_corner="<0, 0, 0>", granted_by_owner_id="owner-console-1", enabled=True,
+            region_corner="<0, 0, 0>", enabled=True,
         )]
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
