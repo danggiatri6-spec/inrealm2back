@@ -62,7 +62,7 @@ CLOSE_HEARTBEAT_TIMEOUT = 1001
 
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
 PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "control_event"})
-WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "bye", "control"})
+WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
 MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
 MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
@@ -848,6 +848,23 @@ class SignalingHub:
             if preset not in QUALITY_PRESETS:
                 raise SignalingError("invalid_quality", "set_quality preset is not supported")
             return {"from": client_id, "preset": preset}
+        if message_type == "set_mode":
+            mode = payload.get("mode")
+            if mode not in {"video", "voice_only", "text_only"}:
+                raise SignalingError("invalid_stream_mode", "set_mode requires video, voice_only, or text_only")
+            return {"from": client_id, "mode": mode}
+        if message_type == "set_viewport":
+            width = payload.get("width")
+            height = payload.get("height")
+            valid = (
+                isinstance(width, int) and not isinstance(width, bool)
+                and isinstance(height, int) and not isinstance(height, bool)
+                and 160 <= width <= 3840 and 120 <= height <= 2160
+                and width % 2 == 0 and height % 2 == 0
+            )
+            if not valid:
+                raise SignalingError("invalid_viewport", "set_viewport requires even width/height within supported bounds")
+            return {"from": client_id, "width": width, "height": height}
         if message_type == "control":
             command, clean, seq = SignalingHub._validate_control(payload)
             out: dict[str, Any] = {"from": client_id, "command": command, "args": clean}
