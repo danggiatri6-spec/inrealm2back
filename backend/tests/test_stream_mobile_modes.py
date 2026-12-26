@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+import unittest
+
+from app.services.stream_signaling import SignalingError, SignalingHub, WATCHER_RELAY_TYPES
+
+
+class MobileStreamModeRelayTests(unittest.TestCase):
+    def test_view_modes_are_allowed_watcher_messages(self) -> None:
+        self.assertIn("set_mode", WATCHER_RELAY_TYPES)
+        self.assertIn("set_viewport", WATCHER_RELAY_TYPES)
+
+    def test_set_mode_accepts_video_voice_and_text_modes(self) -> None:
+        for mode in ("video", "voice_only", "text_only"):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    SignalingHub._watcher_out("set_mode", "watcher-1", {"mode": mode}),
+                    {"from": "watcher-1", "mode": mode},
+                )
+
+    def test_set_mode_rejects_unknown_mode(self) -> None:
+        with self.assertRaisesRegex(SignalingError, "invalid_stream_mode"):
+            SignalingHub._watcher_out("set_mode", "watcher-1", {"mode": "chat_only"})
+
+    def test_viewport_requires_even_bounded_dimensions(self) -> None:
+        self.assertEqual(
+            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 720, "height": 1280}),
+            {"from": "watcher-1", "width": 720, "height": 1280},
+        )
+        for payload in (
+            {"width": 721, "height": 1280},
+            {"width": True, "height": 1280},
+            {"width": 4000, "height": 1280},
+            {"width": 720, "height": 100},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(SignalingError, "invalid_viewport"):
+                    SignalingHub._watcher_out("set_viewport", "watcher-1", payload)
+
+
+if __name__ == "__main__":
+    unittest.main()
