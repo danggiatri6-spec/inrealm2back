@@ -1098,10 +1098,12 @@ def save_scene_placement_and_env(
         raise HTTPException(status_code=404, detail="Scene not found")
 
     updated_binding = None
-    q = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
+    base_q = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
+    binding = None
     if body.region_name.strip():
-        q = q.filter(RegionBinding.region_name.ilike(body.region_name.strip()))
-    binding = q.order_by(RegionBinding.id.desc()).first()
+        binding = base_q.filter(RegionBinding.region_name.ilike(body.region_name.strip())).order_by(RegionBinding.id.desc()).first()
+    if binding is None:
+        binding = base_q.order_by(RegionBinding.id.desc()).first()
     if binding is not None:
         if body.anchor_x is not None:
             binding.anchor_x = body.anchor_x
