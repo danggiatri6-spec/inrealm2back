@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import Mock
 import hashlib
 import hmac
 from datetime import datetime, timezone
@@ -42,6 +43,26 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         self.assertFalse(result["canModify"])
         self.assertEqual(result["ownedItemId"], "")
         self.assertNotIn("ownerAvatarUuid", result)
+
+    def test_player_can_view_parcel_instances_without_build_permission(self) -> None:
+        db = Mock()
+        db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [self.row]
+        player = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+        result = inrealm.list_parcel_instances(
+            self.row.parcel_uuid,
+            inrealm.SLIdentity(player, "player"),
+            db,
+        )
+
+        self.assertEqual(result["parcelUuid"], self.row.parcel_uuid)
+        self.assertEqual(len(result["instances"]), 1)
+        visible = result["instances"][0]
+        self.assertEqual(visible["id"], self.row.id)
+        self.assertFalse(visible["canModify"])
+        self.assertFalse(visible["allowCopy"])
+        self.assertEqual(visible["ownedItemId"], "")
+        self.assertNotIn("ownerAvatarUuid", visible)
 
     def test_checkout_entitlement_signature_is_verified(self) -> None:
         original_secret = inrealm.INREALM_CHECKOUT_SECRET
