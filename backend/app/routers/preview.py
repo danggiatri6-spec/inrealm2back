@@ -6,13 +6,13 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from sqlalchemy import exists, select, update
+from sqlalchemy import exists, or_, select, update
 from sqlalchemy.orm import Session
 
 from .. import storage
 from ..config import ASSET_GRANT_TTL, PUBLIC_BASE_URL
 from ..database import get_db
-from ..models import AssetGrant, GatewayCredential, PreviewTicket, RevisionAsset, Scene, SceneRevision
+from ..models import AssetGrant, GatewayCredential, PreviewTicket, RegionBinding, RevisionAsset, Scene, SceneRevision
 from ..schemas import AssetGrantOut, PreviewBootstrap
 from ..security import hash_token, new_opaque_id
 
@@ -148,7 +148,10 @@ def deliver_asset(grant: str, db: Session = Depends(get_db)) -> Response:
             SceneRevision.scene_id == row.scene_id,
             SceneRevision.revision_number == row.revision_number,
             Scene.status == "published",
-            Scene.visibility.in_({"unlisted", "public"}),
+            or_(
+                Scene.visibility.in_({"unlisted", "public"}),
+                exists().where(RegionBinding.scene_id == Scene.id, RegionBinding.enabled.is_(True)),
+            ),
             RevisionAsset.asset_path == row.asset_path,
             RevisionAsset.sha256 == row.sha256,
         )
