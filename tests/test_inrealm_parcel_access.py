@@ -4,13 +4,14 @@ from __future__ import annotations
 import json
 import inspect
 import unittest
+from pydantic import ValidationError
 from unittest.mock import Mock
 
 from fastapi import HTTPException
 
 from backend.app.models import InRealmParcelAccess, RegionBinding, RegionOwnerGrant
 from backend.app.routers import inrealm
-from backend.app.routers.inrealm import _active_parcel_binding, _require_parcel_build_access, _resolve_scene_region_binding, get_parcel_build_permission, region_owner_set_parcel_access
+from backend.app.routers.inrealm import _active_parcel_binding, _require_parcel_build_access, _require_parcel_context_build_access, _resolve_scene_region_binding, get_parcel_build_permission, region_owner_set_parcel_access
 from backend.app.routers.inrealm import ParcelAccessUpdate
 from backend.app.security import SLIdentity
 
@@ -402,6 +403,123 @@ class TestParcelBuildAccess(unittest.TestCase):
         permission_source = inspect.getsource(inrealm.get_parcel_build_permission)
         self.assertIn("region_name: str = Query", permission_source)
         self.assertIn("_active_region_binding_for_parcel_context", permission_source)
+
+    def test_parcel_context_write_allows_builder_on_exact_parcel_binding(self):
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1", parcel_id=PARCEL,
+            region_name="Test Region", region_corner="<0, 0, 0>", enabled=True,
+        )
+        candidates = Mock()
+        candidates.filter.return_value = candidates
+        candidates.all.return_value = [binding]
+        acl = Mock()
+        acl.filter.return_value = acl
+        acl.one_or_none.return_value = self._access()
+        db = Mock()
+        db.query.side_effect = [candidates, acl]
+        _require_parcel_context_build_access(
+            db, PARCEL, SLIdentity(BUILDER, "builder"), "Test Region", "<0, 0, 0>"
+        )
+
+    def test_parcel_context_write_does_not_let_parcel_builder_edit_region_wide_scene(self):
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1", parcel_id="",
+            region_name="Test Region", region_corner="<0, 0, 0>", enabled=True,
+        )
+        candidates = Mock()
+        candidates.filter.return_value = candidates
+        candidates.all.return_value = [binding]
+        grant = Mock()
+        grant.filter.return_value = grant
+        grant.one_or_none.return_value = None
+        db = Mock()
+        db.query.side_effect = [candidates, grant]
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_context_build_access(
+                db, PARCEL, SLIdentity(BUILDER, "builder"), "Test Region", "<0, 0, 0>"
+            )
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_parcel_context_write_allows_exact_region_owner_for_region_wide_scene(self):
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1", parcel_id="",
+            region_name="Test Region", region_corner="<0, 0, 0>", enabled=True,
+        )
+        candidates = Mock()
+        candidates.filter.return_value = candidates
+        candidates.all.return_value = [binding]
+        grant = Mock()
+        grant.filter.return_value = grant
+        grant.one_or_none.return_value = RegionOwnerGrant(
+            id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
+            region_corner="<0, 0, 0>", granted_by_owner_id="owner-console-1", enabled=True,
+        )
+        db = Mock()
+        db.query.side_effect = [candidates, grant]
+        _require_parcel_context_build_access(
+            db, PARCEL, SLIdentity(STRANGER, "region-owner"), "Test Region", "<0, 0, 0>"
+        )
+
+    def test_parcel_context_write_denies_region_corner_mismatch_even_with_parcel_acl(self):
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1", parcel_id="",
+            region_name="Test Region", region_corner="<256, 0, 0>", enabled=True,
+        )
+        candidates = Mock()
+        candidates.filter.return_value = candidates
+        candidates.all.return_value = [binding]
+        db = Mock()
+        db.query.return_value = candidates
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_context_build_access(
+                db, PARCEL, SLIdentity(BUILDER, "builder"), "Test Region", "<0, 0, 0>"
+            )
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_parcel_context_write_denies_stale_parcel_binding(self):
+        binding = RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1", parcel_id=PARCEL,
+            region_name="Old Region", region_corner="<0, 0, 0>", enabled=True,
+        )
+        candidates = Mock()
+        candidates.filter.return_value = candidates
+        candidates.all.return_value = [binding]
+        parcel_bindings = Mock()
+        parcel_bindings.filter.return_value = parcel_bindings
+        parcel_bindings.order_by.return_value = parcel_bindings
+        parcel_bindings.all.return_value = [binding]
+        db = Mock()
+        db.query.side_effect = [candidates, parcel_bindings]
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_context_build_access(
+                db, PARCEL, SLIdentity(BUILDER, "builder"), "Current Region", "<256, 0, 0>"
+            )
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_parcel_context_write_requires_region_context(self):
+        with self.assertRaises(HTTPException) as caught:
+            _require_parcel_context_build_access(
+                self._db(self._access()), PARCEL, SLIdentity(BUILDER, "builder"), "", ""
+            )
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_instance_mutation_routes_require_region_context(self):
+        for route in (
+            inrealm.create_parcel_instance, inrealm.copy_parcel_instance,
+            inrealm.update_parcel_instance, inrealm.delete_parcel_instance,
+            inrealm.delete_owned_item_instances,
+        ):
+            self.assertIn("_require_parcel_context_build_access", inspect.getsource(route))
+        for schema in (inrealm.ParcelInstanceCreate, inrealm.ParcelInstanceUpdate, inrealm.CopyInstanceIn):
+            source = inspect.getsource(schema)
+            self.assertIn("region_name: str = Field", source)
+            self.assertIn("region_corner: str = Field", source)
+        with self.assertRaises(ValidationError):
+            inrealm.ParcelInstanceCreate(inventory_item_id="item-1")
+        with self.assertRaises(ValidationError):
+            inrealm.ParcelInstanceUpdate()
+        with self.assertRaises(ValidationError):
+            inrealm.CopyInstanceIn()
 
     def test_scene_environment_write_requires_parcel_full_mode_acl(self):
         binding = RegionBinding(
