@@ -682,12 +682,23 @@ class SignalingHub:
         if self.bus is not None:
             expires_at_ms = time.time() * 1000 + self._idle_seconds() * 1000
             joined = await self.bus.watcher_join(session_id, watcher_id, self.instance_id, max_watchers, expires_at_ms)
+            if not joined and max_watchers == 1:
+                # Single-watcher permanent room: let a phone refresh/reconnect take over immediately
+                # instead of blocking behind a stale socket until idle timeout.
+                await self.disconnect_watchers(session_id)
+                joined = await self.bus.watcher_join(session_id, watcher_id, self.instance_id, max_watchers, expires_at_ms)
             if not joined:
                 return None
         else:
             previous_same = channel.watchers.get(watcher_id)
             if previous_same is None and len(channel.watchers) >= max_watchers:
-                return None
+                if max_watchers == 1 and channel.watchers:
+                    old_id, old_conn = next(iter(channel.watchers.items()))
+                    channel.watchers.pop(old_id, None)
+                    await old_conn.send("error", {"code": "watcher_replaced", "message": "A newer watcher connection took over"})
+                    await old_conn.close(CLOSE_TOO_MANY_WATCHERS, "watcher_replaced")
+                else:
+                    return None
             if previous_same is not None:
                 await previous_same.send("error", {"code": "watcher_replaced", "message": "A newer watcher connection took over"})
                 await previous_same.close(CLOSE_TOO_MANY_WATCHERS, "watcher_replaced")
