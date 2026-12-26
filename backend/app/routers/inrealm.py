@@ -1322,3 +1322,37 @@ def provisioning_pending_notifications(
     items = list(_PENDING_IM_NOTIFICATIONS)
     _PENDING_IM_NOTIFICATIONS.clear()
     return {"ok": True, "notifications": items}
+
+
+class KeyLookupRequest(BaseModel):
+    avatar_uuid: str = Field(min_length=8, max_length=64)
+    avatar_name: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/provisioning/lookup-key")
+def provisioning_lookup_key(
+    body: KeyLookupRequest,
+    db: Session = Depends(get_db),
+    x_provisioning_key: str | None = Header(default=None, alias="X-Provisioning-Key"),
+) -> dict[str, Any]:
+    """Allow an authorized avatar who tapped the in-world ATM to recover their Viewer Key via IM."""
+    from ..config import PROVISIONING_KEY
+    import hmac, os
+
+    if not PROVISIONING_KEY or not x_provisioning_key or not hmac.compare_digest(x_provisioning_key.strip(), PROVISIONING_KEY):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid provisioning key")
+
+    norm = _normalize_avatar_name(body.avatar_name)
+    if not norm:
+        raise HTTPException(status_code=400, detail="Invalid avatar_name")
+
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None or not bool(row.enabled):
+        raise HTTPException(status_code=404, detail="No active InRealm account found for this avatar")
+
+    return {
+        "ok": True,
+        "avatar_name": row.avatar_name,
+        "paid_balance_linden": int(row.paid_balance_linden or 0),
+        "viewer_key": os.getenv("INREALM_VIEWER_SECRET", "").strip(),
+    }
