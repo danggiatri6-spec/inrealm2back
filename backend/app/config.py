@@ -224,9 +224,10 @@ def _validate_production_turn(servers: list[dict]) -> None:
     )
 
 
+STREAM_ENABLED = os.getenv("INREALM_STREAM_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
 STREAM_ICE_SERVERS = _parse_stream_ice_servers(os.getenv("INREALM_STREAM_ICE_SERVERS", ""))
 STREAM_TURN_SHARED_SECRET = os.getenv("INREALM_STREAM_TURN_SHARED_SECRET", "")
-if APP_ENV == "production":
+if APP_ENV == "production" and (STREAM_ENABLED or STREAM_ICE_SERVERS):
     if not STREAM_ICE_SERVERS:
         raise RuntimeError("INREALM_STREAM_ICE_SERVERS must configure STUN/TURN in production")
     _validate_production_turn(STREAM_ICE_SERVERS)
