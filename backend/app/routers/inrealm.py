@@ -2142,8 +2142,6 @@ def record_direct_viewer_pay(
 ) -> dict[str, Any]:
     """Bind the paying SL avatar, credit L$, unlock parcel access, and return their Viewer Key."""
     from sqlalchemy import text
-    import base64
-    from ..security import INREALM_VIEWER_SECRET
 
     avatar_name = (identity.username or identity.avatar_uuid).strip()
     row = _get_allowed_avatar_row(db, identity)
@@ -2176,9 +2174,7 @@ def record_direct_viewer_pay(
     db.commit()
     db.refresh(row)
 
-    viewer_key = ""
-    if INREALM_VIEWER_SECRET:
-        viewer_key = INREALM_VIEWER_SECRET
+    viewer_key = os.getenv("INREALM_VIEWER_SECRET", "").strip()
     return {
         "ok": True,
         "avatar_name": row.avatar_name,
