@@ -30,6 +30,22 @@ class MobileStreamModeRelayTests(unittest.TestCase):
                     {"from": "watcher-1", "mode": mode},
                 )
 
+    def test_mode_and_viewport_results_are_relayable(self) -> None:
+        self.assertIn("set_mode_result", __import__(
+            "app.services.stream_signaling", fromlist=["PUBLISHER_RELAY_TYPES"]
+        ).PUBLISHER_RELAY_TYPES)
+        self.assertEqual(
+            SignalingHub._publisher_out("set_mode_result", {"mode": "text_only", "applied": True}),
+            {"mode": "text_only", "applied": True},
+        )
+        self.assertEqual(
+            SignalingHub._publisher_out(
+                "set_viewport_result",
+                {"width": 720, "height": 1280, "applied": True},
+            ),
+            {"width": 720, "height": 1280, "applied": True},
+        )
+
     def test_set_mode_rejects_unknown_and_non_string_modes(self) -> None:
         for mode in ("chat_only", {"unexpected": "object"}, ["video"]):
             with self.subTest(mode=mode):
