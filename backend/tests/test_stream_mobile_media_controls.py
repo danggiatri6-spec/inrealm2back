@@ -117,7 +117,7 @@ class MobileStreamModeRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seq, 7)
 
     def test_media_capabilities_event_is_relayable_to_watchers(self) -> None:
-        event = {"event_type": "media_capabilities", "data": {"audio_downlink": False}}
+        event = {"event_type": "media_capabilities", "data": {"audio_downlink": True, "audio_uplink": True}}
         self.assertEqual(SignalingHub._publisher_out("control_event", event), event)
 
     def test_chat_event_is_relayable_to_watchers(self) -> None:
