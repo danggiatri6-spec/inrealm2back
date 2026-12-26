@@ -1220,6 +1220,8 @@ def list_rezzable_scenes(
                 "scene_id": s.id,
                 "title": s.title,
                 "description": s.description,
+                "visibility": s.visibility or "public",
+                "status": s.status or "published",
                 "current_revision": s.current_revision,
                 "active_binding": _binding_summary(active) if active else None,
             })
@@ -1282,6 +1284,47 @@ def rez_scene_for_avatar(
                 "parcel_id": row.parcel_id,
             })
 
+    # Determine whether the request carries an explicit placement override or defaults.
+    is_default_zero_placement = (
+        body.placement_mode == "parcel_center"
+        and abs(body.anchor_x) < 1e-6
+        and abs(body.anchor_y) < 1e-6
+        and abs(body.anchor_z) < 1e-6
+        and abs(body.rotation_yaw_deg) < 1e-6
+        and body.fixed_altitude_m is None
+    )
+
+    saved_ax = body.anchor_x
+    saved_ay = body.anchor_y
+    saved_az = body.anchor_z
+    saved_yaw = body.rotation_yaw_deg
+    saved_mode = body.placement_mode
+    saved_elev = body.elevation_mode
+    saved_fixed_alt = body.fixed_altitude_m
+
+    if is_default_zero_placement and scene.current_revision >= 1:
+        rev = (
+            db.query(SceneRevision)
+            .filter(SceneRevision.scene_id == scene.id, SceneRevision.revision_number == scene.current_revision)
+            .one_or_none()
+        )
+        if rev is not None and rev.manifest_json:
+            try:
+                m = json.loads(rev.manifest_json)
+                pl = m.get("placement") if isinstance(m, dict) else None
+                if isinstance(pl, dict):
+                    px = float(pl.get("anchor_x", 0.0) or 0.0)
+                    py = float(pl.get("anchor_y", 0.0) or 0.0)
+                    pz = float(pl.get("anchor_z", 0.0) or 0.0)
+                    pyaw = float(pl.get("rotation_yaw_deg", 0.0) or 0.0)
+                    if any(abs(v) > 1e-6 for v in (px, py, pz, pyaw)):
+                        saved_ax, saved_ay, saved_az, saved_yaw = px, py, pz, pyaw
+                        saved_mode = "manual_anchor"
+                        saved_elev = "fixed_altitude"
+                        saved_fixed_alt = pz
+            except Exception:
+                pass
+
     if target_row is None:
         target_row = RegionBinding(
             gateway_id=gw_id,
@@ -1289,13 +1332,13 @@ def rez_scene_for_avatar(
             region_name=target_region,
             region_corner=body.region_corner.strip(),
             parcel_id=target_parcel,
-            anchor_x=body.anchor_x,
-            anchor_y=body.anchor_y,
-            anchor_z=body.anchor_z,
-            placement_mode=body.placement_mode,
-            rotation_yaw_deg=body.rotation_yaw_deg,
-            elevation_mode=body.elevation_mode,
-            fixed_altitude_m=body.fixed_altitude_m,
+            anchor_x=saved_ax,
+            anchor_y=saved_ay,
+            anchor_z=saved_az,
+            placement_mode=saved_mode,
+            rotation_yaw_deg=saved_yaw,
+            elevation_mode=saved_elev,
+            fixed_altitude_m=saved_fixed_alt,
             hide_outside_parcel=body.hide_outside_parcel,
             enabled=True,
         )
@@ -1303,13 +1346,22 @@ def rez_scene_for_avatar(
     else:
         target_row.gateway_id = gw_id
         target_row.region_corner = body.region_corner.strip()
-        target_row.anchor_x = body.anchor_x
-        target_row.anchor_y = body.anchor_y
-        target_row.anchor_z = body.anchor_z
-        target_row.placement_mode = body.placement_mode
-        target_row.rotation_yaw_deg = body.rotation_yaw_deg
-        target_row.elevation_mode = body.elevation_mode
-        target_row.fixed_altitude_m = body.fixed_altitude_m
+        existing_has_custom_placement = (
+            (target_row.placement_mode or "") == "manual_anchor"
+            or abs(float(target_row.anchor_x or 0.0)) > 1e-6
+            or abs(float(target_row.anchor_y or 0.0)) > 1e-6
+            or abs(float(target_row.anchor_z or 0.0)) > 1e-6
+            or abs(float(target_row.rotation_yaw_deg or 0.0)) > 1e-6
+            or target_row.fixed_altitude_m is not None
+        )
+        if not is_default_zero_placement or not existing_has_custom_placement:
+            target_row.anchor_x = saved_ax
+            target_row.anchor_y = saved_ay
+            target_row.anchor_z = saved_az
+            target_row.placement_mode = saved_mode
+            target_row.rotation_yaw_deg = saved_yaw
+            target_row.elevation_mode = saved_elev
+            target_row.fixed_altitude_m = saved_fixed_alt
         target_row.hide_outside_parcel = body.hide_outside_parcel
         target_row.enabled = True
 
