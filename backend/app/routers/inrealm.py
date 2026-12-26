@@ -51,10 +51,19 @@ def _normalize_avatar_uuid(value: str) -> str:
 
 
 def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | None:
-    return db.query(RegionBinding).filter(
+    bindings = db.query(RegionBinding).filter(
         RegionBinding.parcel_id == parcel_uuid,
         RegionBinding.enabled.is_(True),
-    ).one_or_none()
+    ).order_by(RegionBinding.id.desc()).limit(2).all()
+    if not bindings:
+        return None
+    # A parcel-level API has no scene id. If active deployments map the same
+    # parcel to different region scopes, do not guess which region-owner grant
+    # applies. Parcel owner/builders remain independently authorized.
+    scopes = {(item.region_name.strip(), (item.region_corner or "").strip()) for item in bindings}
+    if len(scopes) != 1:
+        return None
+    return bindings[0]
 
 
 def _has_region_owner_grant(
@@ -73,7 +82,12 @@ def _has_region_owner_grant(
     return grant is not None
 
 
-def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess | None:
+def _require_parcel_build_access(
+    db: Session,
+    parcel_uuid: str,
+    identity: SLIdentity,
+    binding: RegionBinding | None = None,
+) -> InRealmParcelAccess | None:
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel_uuid,
         InRealmParcelAccess.enabled.is_(True),
@@ -85,8 +99,8 @@ def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIden
 
     # Region Owner authority is scoped to a live RegionBinding and its exact
     # region name/corner. It never comes from client-supplied region headers.
-    binding = _active_parcel_binding(db, parcel_uuid)
-    if _has_region_owner_grant(db, identity, binding):
+    effective_binding = binding if binding is not None else _active_parcel_binding(db, parcel_uuid)
+    if _has_region_owner_grant(db, identity, effective_binding):
         return access
     raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
 
@@ -101,7 +115,7 @@ def _require_scene_binding_build_access(
         raise HTTPException(status_code=403, detail="Full Mode requires an active InRealm parcel or region binding")
     parcel_uuid = (binding.parcel_id or "").strip()
     if parcel_uuid:
-        _require_parcel_build_access(db, _parcel_uuid(parcel_uuid), identity)
+        _require_parcel_build_access(db, _parcel_uuid(parcel_uuid), identity, binding=binding)
         return
     if not _has_region_owner_grant(db, identity, binding):
         raise HTTPException(status_code=403, detail="Avatar does not have Full Mode permission for this region")
