@@ -50,6 +50,48 @@ def _normalize_avatar_uuid(value: str) -> str:
         raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
 
 
+def _normalize_region_corner(value: str) -> tuple[float, float, float] | str:
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = raw.strip("<>").split(",")
+        if len(parts) != 3:
+            return raw.casefold()
+        return tuple(round(float(part.strip()), 3) for part in parts)
+    except ValueError:
+        return raw.casefold()
+
+
+def _active_region_binding_for_parcel_context(
+    db: Session,
+    parcel_uuid: str,
+    region_name: str,
+    region_corner: str,
+) -> RegionBinding | None:
+    requested_name = (region_name or "").strip().casefold()
+    if not requested_name:
+        return None
+    requested_corner = _normalize_region_corner(region_corner)
+    candidates = db.query(RegionBinding).filter(
+        RegionBinding.parcel_id.in_([parcel_uuid, ""]),
+        RegionBinding.enabled.is_(True),
+    ).all()
+    matches: list[tuple[int, int, RegionBinding]] = []
+    for candidate in candidates:
+        candidate_name = (candidate.region_name or "").strip()
+        if not candidate_name or candidate_name.casefold() != requested_name:
+            continue
+        candidate_corner = (candidate.region_corner or "").strip()
+        if candidate_corner and _normalize_region_corner(candidate_corner) != requested_corner:
+            continue
+        specificity = int(bool(candidate.parcel_id)) + int(bool(candidate_corner))
+        matches.append((specificity, candidate.id, candidate))
+    if not matches:
+        return None
+    return max(matches, key=lambda item: (item[0], item[1]))[2]
+
+
 def _active_parcel_bindings(db: Session, parcel_uuid: str) -> list[RegionBinding]:
     return db.query(RegionBinding).filter(
         RegionBinding.parcel_id == parcel_uuid,
@@ -131,6 +173,8 @@ def _require_scene_binding_build_access(
 @router.get("/parcels/{parcel_uuid}/build-permission")
 def get_parcel_build_permission(
     parcel_uuid: str,
+    region_name: str = Query(default="", max_length=128),
+    region_corner: str = Query(default="", max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -146,13 +190,17 @@ def get_parcel_build_permission(
     ).one_or_none()
     active_bindings = _active_parcel_bindings(db, parcel)
     binding = _unambiguous_parcel_binding(active_bindings)
+    if binding is None:
+        # Region-wide bindings may intentionally omit parcel_id. Resolve them
+        # only against the exact Viewer region/corner, never by region name alone.
+        binding = _active_region_binding_for_parcel_context(db, parcel, region_name, region_corner)
     region_owner = _has_region_owner_grant(db, identity, binding)
     parcel_owner = bool(access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
     builder = bool(access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
     can_build = bool(region_owner or parcel_owner or builder)
-    # Ambiguous active bindings are still managed; ambiguity must never turn
-    # a protected parcel into an unmanaged one and silently open Full Mode.
-    managed = bool(access is not None or active_bindings)
+    # Ambiguous or region-wide active bindings are still managed; they must
+    # never silently open Full Mode when no parcel ACL row exists.
+    managed = bool(access is not None or active_bindings or binding is not None)
     role = "region_owner" if region_owner else "parcel_owner" if parcel_owner else "builder" if builder else "player"
     return {
         "parcelUuid": parcel,
