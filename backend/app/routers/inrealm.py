@@ -50,11 +50,14 @@ def _normalize_avatar_uuid(value: str) -> str:
         raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
 
 
-def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | None:
-    bindings = db.query(RegionBinding).filter(
+def _active_parcel_bindings(db: Session, parcel_uuid: str) -> list[RegionBinding]:
+    return db.query(RegionBinding).filter(
         RegionBinding.parcel_id == parcel_uuid,
         RegionBinding.enabled.is_(True),
-    ).order_by(RegionBinding.id.desc()).limit(2).all()
+    ).order_by(RegionBinding.id.desc()).all()
+
+
+def _unambiguous_parcel_binding(bindings: list[RegionBinding]) -> RegionBinding | None:
     if not bindings:
         return None
     # A parcel-level API has no scene id. If active deployments map the same
@@ -64,6 +67,10 @@ def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | Non
     if len(scopes) != 1:
         return None
     return bindings[0]
+
+
+def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | None:
+    return _unambiguous_parcel_binding(_active_parcel_bindings(db, parcel_uuid))
 
 
 def _has_region_owner_grant(
@@ -137,12 +144,15 @@ def get_parcel_build_permission(
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel,
     ).one_or_none()
-    binding = _active_parcel_binding(db, parcel)
+    active_bindings = _active_parcel_bindings(db, parcel)
+    binding = _unambiguous_parcel_binding(active_bindings)
     region_owner = _has_region_owner_grant(db, identity, binding)
     parcel_owner = bool(access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
     builder = bool(access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
     can_build = bool(region_owner or parcel_owner or builder)
-    managed = bool(access is not None or binding is not None)
+    # Ambiguous active bindings are still managed; ambiguity must never turn
+    # a protected parcel into an unmanaged one and silently open Full Mode.
+    managed = bool(access is not None or active_bindings)
     role = "region_owner" if region_owner else "parcel_owner" if parcel_owner else "builder" if builder else "player"
     return {
         "parcelUuid": parcel,
