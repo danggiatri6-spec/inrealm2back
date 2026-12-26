@@ -64,6 +64,24 @@ class TestParcelBuildAccess(unittest.TestCase):
         db.query.return_value = query
         self.assertIsNone(_active_parcel_binding(db, PARCEL))
 
+    def test_ambiguous_active_bindings_remain_managed_and_denied(self):
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = None
+        bindings_query = Mock()
+        bindings_query.filter.return_value = bindings_query
+        bindings_query.order_by.return_value = bindings_query
+        bindings_query.all.return_value = [
+            RegionBinding(id=1, gateway_id="g1", scene_id="s1", parcel_id=PARCEL, region_name="Region A", region_corner="<0,0,0>", enabled=True),
+            RegionBinding(id=2, gateway_id="g2", scene_id="s2", parcel_id=PARCEL, region_name="Region B", region_corner="<256,0,0>", enabled=True),
+        ]
+        db = Mock()
+        db.query.side_effect = [acl_query, bindings_query]
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "player"), db)
+        self.assertTrue(result["managed"])
+        self.assertFalse(result["canBuild"])
+        self.assertEqual(result["role"], "player")
+
     def test_active_scene_binding_without_acl_is_managed_and_denied(self):
         db = Mock()
         acl_query = Mock()
