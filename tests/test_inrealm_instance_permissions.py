@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
-from backend.app.models import InRealmParcelInstance
+from backend.app.models import InRealmParcelInstance, RegionBinding
 from backend.app.routers import inrealm
 
 
@@ -44,9 +44,24 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         self.assertEqual(result["ownedItemId"], "")
         self.assertNotIn("ownerAvatarUuid", result)
 
-    def test_player_can_view_parcel_instances_without_build_permission(self) -> None:
+    def test_player_can_view_deployed_parcel_instances_without_build_permission(self) -> None:
         db = Mock()
-        db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [self.row]
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = RegionBinding(
+            id=1,
+            gateway_id="gateway-1",
+            scene_id="scene-1",
+            parcel_id=self.row.parcel_uuid,
+            region_name="Test Region",
+            region_corner="<0, 0, 0>",
+            enabled=True,
+        )
+        instance_query = Mock()
+        instance_query.filter.return_value = instance_query
+        instance_query.order_by.return_value = instance_query
+        instance_query.all.return_value = [self.row]
+        db.query.side_effect = [binding_query, instance_query]
         player = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
         result = inrealm.list_parcel_instances(
@@ -63,6 +78,23 @@ class TestInRealmParcelInstancePermissions(unittest.TestCase):
         self.assertFalse(visible["allowCopy"])
         self.assertEqual(visible["ownedItemId"], "")
         self.assertNotIn("ownerAvatarUuid", visible)
+        self.assertEqual(db.query.call_count, 2)  # no build ACL lookup for read-only viewing
+
+    def test_unbound_parcel_does_not_expose_stale_scene_instances(self) -> None:
+        db = Mock()
+        binding_query = Mock()
+        binding_query.filter.return_value = binding_query
+        binding_query.one_or_none.return_value = None
+        db.query.return_value = binding_query
+
+        result = inrealm.list_parcel_instances(
+            self.row.parcel_uuid,
+            inrealm.SLIdentity("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "player"),
+            db,
+        )
+
+        self.assertEqual(result, {"parcelUuid": self.row.parcel_uuid, "instances": []})
+        db.query.assert_called_once()
 
     def test_checkout_entitlement_signature_is_verified(self) -> None:
         original_secret = inrealm.INREALM_CHECKOUT_SECRET
