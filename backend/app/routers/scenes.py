@@ -127,7 +127,7 @@ def submit_scene_for_review(
 
 @router.get("/admin/pending-review", response_model=list[SceneOut])
 def list_scenes_pending_review(
-    admin_key: Annotated[str, Depends(require_provisioning_key)],
+    _: None = Depends(require_provisioning_key),
     db: Session = Depends(get_db),
 ) -> list[SceneOut]:
     rows = (
@@ -142,7 +142,7 @@ def list_scenes_pending_review(
 @router.post("/admin/{scene_id}/approve", response_model=SceneOut)
 def approve_scene_review(
     scene_id: str,
-    admin_key: Annotated[str, Depends(require_provisioning_key)],
+    _: None = Depends(require_provisioning_key),
     db: Session = Depends(get_db),
 ) -> SceneOut:
     scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
