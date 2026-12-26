@@ -1498,3 +1498,106 @@ def _send_resend_payment_email(
     except Exception as exc:
         log.warning("Failed to send payment email to %s: %s", to_email, exc)
         return False
+
+
+class SavePrivateSceneRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=128)
+    source_scene_id: str = Field(default="", max_length=128)
+    anchor_x: float = 0.0
+    anchor_y: float = 0.0
+    anchor_z: float = 0.0
+    rotation_yaw_deg: float = 0.0
+    audio_stream_url: str = Field(default="", max_length=1024)
+    env_settings: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/scenes/save-private", status_code=status.HTTP_201_CREATED)
+def save_as_private_scene(
+    body: SavePrivateSceneRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Save the current scene configuration as a new private scene owned by this SL avatar."""
+    from ..models import RevisionAsset
+    from ..security import new_opaque_id
+
+    _require_scene_rez_avatar(db, identity)
+    new_scene_id = new_opaque_id("scene_")
+    owner_key = f"avatar:{identity.avatar_uuid}"
+
+    manifest: dict[str, Any] = {
+        "format": "inrealm-scene-pack",
+        "formatVersion": 1,
+        "scene": {"id": new_scene_id, "title": body.title.strip()},
+        "content": {"models": []},
+    }
+    source_assets: list[Any] = []
+    if body.source_scene_id.strip():
+        src_scene = db.query(Scene).filter(Scene.id == body.source_scene_id.strip()).one_or_none()
+        if src_scene is not None and src_scene.current_revision >= 1:
+            src_rev = (
+                db.query(SceneRevision)
+                .filter(SceneRevision.scene_id == src_scene.id, SceneRevision.revision_number == src_scene.current_revision)
+                .one_or_none()
+            )
+            if src_rev is not None:
+                manifest = json.loads(src_rev.manifest_json or "{}")
+                if isinstance(manifest.get("scene"), dict):
+                    manifest["scene"]["id"] = new_scene_id
+                    manifest["scene"]["title"] = body.title.strip()
+                source_assets = db.query(RevisionAsset).filter(RevisionAsset.revision_id == src_rev.id).all()
+
+    manifest["env_settings"] = body.env_settings
+    if body.audio_stream_url:
+        manifest["audio_stream_url"] = body.audio_stream_url
+    manifest["placement"] = {
+        "anchor_x": body.anchor_x,
+        "anchor_y": body.anchor_y,
+        "anchor_z": body.anchor_z,
+        "rotation_yaw_deg": body.rotation_yaw_deg,
+    }
+
+    scene = Scene(
+        id=new_scene_id,
+        owner_id=owner_key,
+        title=body.title.strip(),
+        description=f"Private scene saved by {identity.username}",
+        visibility="private",
+        status="published",
+        current_revision=1,
+    )
+    db.add(scene)
+    db.flush()
+
+    rev = SceneRevision(
+        scene_id=scene.id,
+        revision_number=1,
+        manifest_json=json.dumps(manifest, ensure_ascii=False),
+    )
+    db.add(rev)
+    db.flush()
+
+    for asset in source_assets:
+        db.add(RevisionAsset(
+            revision_id=rev.id,
+            path=asset.path,
+            sha256=asset.sha256,
+            size_bytes=asset.size_bytes,
+            media_type=asset.media_type,
+        ))
+
+    db.add(SceneAvatarGrant(
+        scene_id=scene.id,
+        avatar_uuid=identity.avatar_uuid,
+        avatar_name=identity.username,
+        enabled=True,
+    ))
+    db.commit()
+    return {
+        "ok": True,
+        "scene_id": scene.id,
+        "title": scene.title,
+        "visibility": "private",
+        "status": "published",
+        "current_revision": 1,
+    }
