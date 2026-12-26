@@ -1008,6 +1008,142 @@ def _get_allowed_avatar_row(db: Session, identity: SLIdentity) -> InRealmSceneAl
     return None
 
 
+TRIAL_DURATION_SEC = 5 * 60
+TRIAL_WARNING_SEC = 60
+TRIAL_COOLDOWN_SEC = 2 * 60 * 60
+
+
+def _ensure_trial_table(db: Session) -> None:
+    from sqlalchemy import text
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS inrealm_scene_trials (
+            avatar_uuid VARCHAR(64) PRIMARY KEY,
+            avatar_name VARCHAR(128) NOT NULL DEFAULT '',
+            trial_started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+            trial_expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+            cooldown_until TIMESTAMP WITH TIME ZONE NOT NULL,
+            active_binding_id INTEGER NULL
+        )
+    """))
+
+
+def _avatar_is_paid(db: Session, identity: SLIdentity) -> bool:
+    row = _get_allowed_avatar_row(db, identity)
+    if row is not None and int(row.paid_balance_linden or 0) > 0:
+        return True
+    raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
+    env_allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
+    if _normalize_avatar_name(identity.username) in env_allowed:
+        return True
+    return False
+
+
+def _cleanup_expired_trials(db: Session) -> None:
+    from sqlalchemy import text
+    _ensure_trial_table(db)
+    now = datetime.now(timezone.utc)
+    rows = db.execute(
+        text("SELECT avatar_uuid, active_binding_id FROM inrealm_scene_trials WHERE trial_expires_at <= :now AND active_binding_id IS NOT NULL"),
+        {"now": now},
+    ).fetchall()
+    changed = False
+    for av_uuid, binding_id in rows:
+        if binding_id:
+            b = db.query(RegionBinding).filter(RegionBinding.id == binding_id, RegionBinding.enabled.is_(True)).one_or_none()
+            if b is not None:
+                b.enabled = False
+                changed = True
+        db.execute(
+            text("UPDATE inrealm_scene_trials SET active_binding_id = NULL WHERE avatar_uuid = :u"),
+            {"u": av_uuid},
+        )
+        changed = True
+    if changed:
+        db.commit()
+
+
+def _check_or_start_trial(db: Session, identity: SLIdentity, start_if_ready: bool) -> dict[str, Any]:
+    """Return trial status for an unpaid avatar; optionally start a new 5-minute trial."""
+    from sqlalchemy import text
+    _ensure_trial_table(db)
+    _cleanup_expired_trials(db)
+    now = datetime.now(timezone.utc)
+    row = db.execute(
+        text("SELECT trial_started_at, trial_expires_at, cooldown_until, active_binding_id FROM inrealm_scene_trials WHERE avatar_uuid = :u"),
+        {"u": identity.avatar_uuid},
+    ).fetchone()
+
+    def _aware(dt: Any) -> datetime:
+        if isinstance(dt, str):
+            dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt
+
+    if row is not None:
+        exp = _aware(row[1])
+        cool = _aware(row[2])
+        if now < exp:
+            rem = max(0, int((exp - now).total_seconds()))
+            return {
+                "active": True,
+                "in_cooldown": False,
+                "remaining_sec": rem,
+                "warn_1min": rem <= TRIAL_WARNING_SEC,
+                "trial_expires_at": exp.isoformat(),
+                "cooldown_until": cool.isoformat(),
+            }
+        if now < cool:
+            wait_sec = max(0, int((cool - now).total_seconds()))
+            return {
+                "active": False,
+                "in_cooldown": True,
+                "remaining_sec": 0,
+                "cooldown_remaining_sec": wait_sec,
+                "warn_1min": False,
+                "trial_expires_at": exp.isoformat(),
+                "cooldown_until": cool.isoformat(),
+            }
+
+    if not start_if_ready:
+        return {"active": False, "in_cooldown": False, "remaining_sec": 0, "warn_1min": False}
+
+    exp = now + timedelta(seconds=TRIAL_DURATION_SEC)
+    cool = exp + timedelta(seconds=TRIAL_COOLDOWN_SEC)
+    db.execute(
+        text("""
+            INSERT INTO inrealm_scene_trials (avatar_uuid, avatar_name, trial_started_at, trial_expires_at, cooldown_until, active_binding_id)
+            VALUES (:u, :n, :s, :e, :c, NULL)
+            ON CONFLICT (avatar_uuid) DO UPDATE SET
+                avatar_name = EXCLUDED.avatar_name,
+                trial_started_at = EXCLUDED.trial_started_at,
+                trial_expires_at = EXCLUDED.trial_expires_at,
+                cooldown_until = EXCLUDED.cooldown_until,
+                active_binding_id = NULL
+        """),
+        {"u": identity.avatar_uuid, "n": identity.username, "s": now, "e": exp, "c": cool},
+    )
+    db.commit()
+    return {
+        "active": True,
+        "in_cooldown": False,
+        "remaining_sec": TRIAL_DURATION_SEC,
+        "warn_1min": False,
+        "trial_expires_at": exp.isoformat(),
+        "cooldown_until": cool.isoformat(),
+    }
+
+
+def _attach_trial_binding(db: Session, identity: SLIdentity, binding_id: int) -> None:
+    from sqlalchemy import text
+    _ensure_trial_table(db)
+    db.execute(
+        text("UPDATE inrealm_scene_trials SET active_binding_id = :b WHERE avatar_uuid = :u"),
+        {"b": binding_id, "u": identity.avatar_uuid},
+    )
+    db.commit()
+
+
 def _require_scene_rez_avatar(db: Session, identity: SLIdentity) -> None:
     if not _avatar_is_authorized_for_scenes(db, identity):
         raise HTTPException(
@@ -1191,13 +1327,30 @@ def owner_delete_scene_user(
     return Response(status_code=204)
 
 
+@router.get("/trial/status")
+def get_trial_status(
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return paid/trial status and trigger auto-derez if a 5-min unpaid trial expired."""
+    paid = _avatar_is_paid(db, identity)
+    if paid:
+        return {"paid": True, "trial": {"active": False, "in_cooldown": False, "remaining_sec": 0, "warn_1min": False}}
+    trial = _check_or_start_trial(db, identity, start_if_ready=False)
+    return {"paid": False, "trial": trial}
+
+
 @router.get("/scenes")
 def list_rezzable_scenes(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """List scenes this avatar can rez, including any currently active parcel binding (no token input)."""
-    authorized = _avatar_is_authorized_for_scenes(db, identity)
+    """List scenes this avatar can rez (paid users unlimited; unpaid users can try all scenes for 5 min)."""
+    paid = _avatar_is_paid(db, identity)
+    trial = {"active": False, "in_cooldown": False, "remaining_sec": 0, "warn_1min": False}
+    if not paid:
+        trial = _check_or_start_trial(db, identity, start_if_ready=False)
+    authorized = paid or not trial.get("in_cooldown", False)
     items = []
     if authorized:
         public_scenes = db.query(Scene).filter(Scene.status == "published", Scene.visibility == "public").order_by(Scene.updated_at.desc()).all()
@@ -1241,6 +1394,8 @@ def list_rezzable_scenes(
         "avatar_uuid": identity.avatar_uuid,
         "avatar_name": identity.username,
         "authorized": authorized,
+        "paid": paid,
+        "trial": trial,
         "scenes": items,
     }
 
@@ -1253,7 +1408,16 @@ def rez_scene_for_avatar(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
-    _require_scene_rez_avatar(db, identity)
+    paid = _avatar_is_paid(db, identity)
+    trial: dict[str, Any] | None = None
+    if not paid:
+        trial = _check_or_start_trial(db, identity, start_if_ready=True)
+        if not trial.get("active"):
+            wait_min = max(1, (int(trial.get("cooldown_remaining_sec", 0)) + 59) // 60)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Free 5-minute trial ended. Try again in {wait_min} min, or click 'Pay for This Parcel' to keep using scenes now.",
+            )
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")
@@ -1427,11 +1591,15 @@ def rez_scene_for_avatar(
 
     db.commit()
     db.refresh(target_row)
+    if not paid:
+        _attach_trial_binding(db, identity, target_row.id)
     return {
         "scene_id": scene.id,
         "scene_title": scene.title,
         "avatar_name": identity.username,
         "avatar_uuid": identity.avatar_uuid,
+        "paid": paid,
+        "trial": trial,
         "binding": _binding_summary(target_row),
         "unbound_bindings": unbound,
     }
