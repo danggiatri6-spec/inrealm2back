@@ -307,16 +307,32 @@ class TestParcelBuildAccess(unittest.TestCase):
         ]
         db = Mock()
         db.query.return_value = query
-        self.assertEqual(_resolve_scene_region_binding(db, "scene-1", "Test Region", "<256,0,0>").id, 2)
-        self.assertIsNone(_resolve_scene_region_binding(db, "scene-1", "Test Region", ""))
+        self.assertEqual(_resolve_scene_region_binding(db, "scene-1", "Test Region", "<256,0,0>", PARCEL).id, 2)
+        self.assertIsNone(_resolve_scene_region_binding(db, "scene-1", "Test Region", "", PARCEL))
+
+    def test_scene_binding_resolution_requires_exact_parcel_when_scene_is_deployed_twice(self):
+        other_parcel = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+        query = Mock()
+        query.filter.return_value = query
+        query.order_by.return_value = query
+        query.all.return_value = [
+            RegionBinding(id=1, gateway_id="g1", scene_id="scene-1", parcel_id=PARCEL, region_name="Test Region", region_corner="<0, 0, 0>", enabled=True),
+            RegionBinding(id=2, gateway_id="g1", scene_id="scene-1", parcel_id=other_parcel, region_name="Test Region", region_corner="<0, 0, 0>", enabled=True),
+        ]
+        db = Mock()
+        db.query.return_value = query
+        self.assertEqual(_resolve_scene_region_binding(db, "scene-1", "Test Region", "<0,0,0>", PARCEL).id, 1)
+        self.assertIsNone(_resolve_scene_region_binding(db, "scene-1", "Test Region", "<0,0,0>", ""))
 
     def test_scene_environment_route_uses_parcel_acl_not_scene_rez_allowlist(self):
         source = inspect.getsource(inrealm.save_scene_placement_and_env)
         self.assertIn("_require_scene_binding_build_access(db, binding, identity)", source)
         self.assertNotIn("_require_scene_rez_avatar", source)
         self.assertIn("region_name == region_name", source)
-                self.assertIn("_resolve_scene_region_binding(db, scene.id, region_name, region_corner)", source)
-        self.assertIn("region_corner: str = Field", inspect.getsource(inrealm.SaveScenePlacementRequest))
+                self.assertIn("_resolve_scene_region_binding(db, scene.id, region_name, region_corner, parcel_uuid)", source)
+        request_source = inspect.getsource(inrealm.SaveScenePlacementRequest)
+        self.assertIn("region_corner: str = Field", request_source)
+        self.assertIn("parcel_uuid: str = Field", request_source)
         self.assertNotIn("if binding is None:\\n        binding = base_q.order_by", source)
         self.assertIn("No active InRealm binding for this exact region", source)
         permission_source = inspect.getsource(inrealm.get_parcel_build_permission)
