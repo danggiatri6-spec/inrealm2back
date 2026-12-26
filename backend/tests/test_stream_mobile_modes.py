@@ -2,13 +2,21 @@ from __future__ import annotations
 
 import unittest
 
-from app.services.stream_signaling import SignalingError, SignalingHub, WATCHER_RELAY_TYPES
+from app.services.stream_signaling import (
+    MOBILE_CHAT_COMMANDS,
+    SignalingError,
+    SignalingHub,
+    WATCHER_RELAY_TYPES,
+)
 
 
 class MobileStreamModeRelayTests(unittest.TestCase):
     def test_view_modes_are_allowed_watcher_messages(self) -> None:
         self.assertIn("set_mode", WATCHER_RELAY_TYPES)
         self.assertIn("set_viewport", WATCHER_RELAY_TYPES)
+
+    def test_nearby_chat_is_separate_from_touch_control_permission(self) -> None:
+        self.assertIn("send_chat", MOBILE_CHAT_COMMANDS)
 
     def test_set_mode_accepts_video_voice_and_text_modes(self) -> None:
         for mode in ("video", "voice_only", "text_only"):
