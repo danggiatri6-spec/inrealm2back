@@ -49,6 +49,19 @@ class MobileStreamModeRelayTests(unittest.TestCase):
             ),
             {"width": 720, "height": 1280, "applied": True, "native_viewer_queued": True},
         )
+        self.assertEqual(
+            SignalingHub._publisher_out(
+                "set_viewport_result",
+                {"width": 320, "height": 180, "applied": True},
+            ),
+            {"width": 320, "height": 180, "applied": True, "native_viewer_queued": False},
+        )
+        with self.assertRaises(SignalingError) as raised:
+            SignalingHub._publisher_out(
+                "set_viewport_result",
+                {"width": 320, "height": 178, "applied": True},
+            )
+        self.assertEqual(raised.exception.code, "invalid_viewport")
 
     def test_viewport_accepts_minimum_phone_portrait_height(self) -> None:
         self.assertEqual(
