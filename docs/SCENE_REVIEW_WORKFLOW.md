@@ -5,8 +5,8 @@ Scene editing permission and publication approval are separate capabilities.
 ## Lifecycle
 
 1. A newly created scene starts as `draft`.
-2. The scene owner uploads assets and creates a revision.
-3. The owner submits the revision with `POST /api/v1/scenes/{scene_id}/submit-review`. The scene becomes `pending_review`.
+2. The scene owner uploads assets and creates the first revision. The backend automatically sets the scene to `pending_review`.
+3. The owner may explicitly confirm submission with `POST /api/v1/scenes/{scene_id}/submit-review`; this never publishes the scene.
 4. An InRealm administrator reviews the pending queue.
 5. Only the provisioning-admin credential can approve a scene. Approval changes `pending_review` to `published`.
 6. Preview, catalog visibility, and deployment continue to require `published`.
