@@ -1,15 +1,15 @@
 """Add one-time Imago scene bridge token tracking.
 
-Revision ID: 0011_imago_scene_bridge
-Revises: 0010_inrealm_parcel_access
+Revision ID: 0019_imago_scene_bridge
+Revises: 0018_merge_mainline_stream_gateway
 """
 from __future__ import annotations
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0011_imago_scene_bridge"
-down_revision = "0010_inrealm_parcel_access"
+revision = "0019_imago_scene_bridge"
+down_revision = "0018_merge_mainline_stream_gateway"
 branch_labels = None
 depends_on = None
 

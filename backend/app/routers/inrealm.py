@@ -8,20 +8,31 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
 import uuid
 from urllib.parse import urlsplit
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET
 from ..database import get_db
-from ..models import InRealmParcelAccess, InRealmParcelInstance, InRealmSLInventoryItem
-from ..security import SLIdentity, require_owner, require_sl_avatar, new_opaque_id
+from ..models import (
+    GatewayCredential,
+    InRealmParcelAccess,
+    InRealmParcelInstance,
+    InRealmSceneAllowedAvatar,
+    InRealmSLInventoryItem,
+    RegionBinding,
+    RegionOwnerGrant,
+    Scene,
+    SceneAvatarGrant,
+)
+from ..security import SLIdentity, hash_token, require_owner, require_sl_avatar, new_opaque_id
 
 router = APIRouter(prefix="/api/v1/inrealm", tags=["inrealm-sl"])
 
@@ -39,19 +50,77 @@ def _normalize_avatar_uuid(value: str) -> str:
         raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
 
 
-def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess:
+def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | None:
+    return db.query(RegionBinding).filter(
+        RegionBinding.parcel_id == parcel_uuid,
+        RegionBinding.enabled.is_(True),
+    ).one_or_none()
+
+
+def _has_region_owner_grant(
+    db: Session,
+    identity: SLIdentity,
+    binding: RegionBinding | None,
+) -> bool:
+    if binding is None or not binding.region_name:
+        return False
+    grant = db.query(RegionOwnerGrant).filter(
+        RegionOwnerGrant.avatar_uuid == identity.avatar_uuid,
+        RegionOwnerGrant.region_name == binding.region_name,
+        RegionOwnerGrant.region_corner == (binding.region_corner or "").strip(),
+        RegionOwnerGrant.enabled.is_(True),
+    ).one_or_none()
+    return grant is not None
+
+
+def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess | None:
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel_uuid,
         InRealmParcelAccess.enabled.is_(True),
     ).one_or_none()
-    if access is None:
-        raise HTTPException(status_code=403, detail="Parcel build access is not configured")
-    builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
-    if identity.avatar_uuid != access.parcel_owner_avatar_uuid and identity.avatar_uuid not in builders:
-        raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
-    return access
+    if access is not None:
+        builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
+        if identity.avatar_uuid == access.parcel_owner_avatar_uuid or identity.avatar_uuid in builders:
+            return access
+
+    # Region Owner authority is scoped to a live RegionBinding and its exact
+    # region name/corner. It never comes from client-supplied region headers.
+    binding = _active_parcel_binding(db, parcel_uuid)
+    if _has_region_owner_grant(db, identity, binding):
+        return access
+    raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
 
 
+@router.get("/parcels/{parcel_uuid}/build-permission")
+def get_parcel_build_permission(
+    parcel_uuid: str,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return the authenticated avatar's build permission for an InRealm parcel.
+
+    A missing ACL means the parcel is not managed by this InRealm ACL system;
+    a disabled ACL remains managed but denies Creator mode. Mutating endpoints
+    continue to enforce the ACL independently.
+    """
+    parcel = _parcel_uuid(parcel_uuid)
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+    ).one_or_none()
+    binding = _active_parcel_binding(db, parcel)
+    region_owner = _has_region_owner_grant(db, identity, binding)
+    parcel_owner = bool(access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
+    builder = bool(access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
+    can_build = bool(region_owner or parcel_owner or builder)
+    managed = bool(access is not None or binding is not None)
+    role = "region_owner" if region_owner else "parcel_owner" if parcel_owner else "builder" if builder else "player"
+    return {
+        "parcelUuid": parcel,
+        "managed": managed,
+        "canBuild": can_build,
+        "role": role,
+        "scope": "region" if region_owner else "parcel" if parcel_owner or builder else "none",
+    }
 @router.put("/owner/parcels/{parcel_uuid}/access")
 def set_parcel_access(
     parcel_uuid: str,
@@ -114,6 +183,49 @@ def get_parcel_access(
         "parcelOwnerAvatarUuid": access.parcel_owner_avatar_uuid,
         "builderAvatarUuids": json.loads(access.builder_avatar_uuids_json or "[]"),
         "enabled": access.enabled,
+    }
+
+
+@router.put("/region-owner/parcels/{parcel_uuid}/access")
+def region_owner_set_parcel_access(
+    parcel_uuid: str,
+    body: ParcelAccessUpdate,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Region Owner may manage ACLs only inside a server-bound region grant."""
+    parcel = _parcel_uuid(parcel_uuid)
+    binding = _active_parcel_binding(db, parcel)
+    if not _has_region_owner_grant(db, identity, binding):
+        raise HTTPException(status_code=403, detail="Avatar is not a Region Owner for this bound region")
+    parcel_owner = _normalize_avatar_uuid(body.parcel_owner_avatar_uuid)
+    builders = sorted({_normalize_avatar_uuid(value) for value in body.builder_avatar_uuids})
+    access = db.query(InRealmParcelAccess).filter(
+        InRealmParcelAccess.parcel_uuid == parcel,
+    ).one_or_none()
+    if access is None:
+        access = InRealmParcelAccess(
+            parcel_uuid=parcel,
+            manager_owner_id=f"region-owner:{identity.avatar_uuid}",
+            parcel_owner_avatar_uuid=parcel_owner,
+            builder_avatar_uuids_json=json.dumps(builders),
+            enabled=body.enabled,
+        )
+        db.add(access)
+    else:
+        access.parcel_owner_avatar_uuid = parcel_owner
+        access.builder_avatar_uuids_json = json.dumps(builders)
+        access.enabled = body.enabled
+        access.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {
+        "parcelUuid": parcel,
+        "parcelOwnerAvatarUuid": parcel_owner,
+        "builderAvatarUuids": builders,
+        "enabled": access.enabled,
+        "managedBy": "region_owner",
+        "regionName": binding.region_name,
+        "regionCorner": binding.region_corner,
     }
 
 
@@ -504,13 +616,13 @@ def update_parcel_instance(
     return {"instance": _instance_out(row)}
 
 
-@router.delete("/parcels/{parcel_uuid}/instances/{instance_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/parcels/{parcel_uuid}/instances/{instance_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
 def delete_parcel_instance(
     parcel_uuid: str,
     instance_id: str,
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
-) -> None:
+) -> Response:
     parcel = _parcel_uuid(parcel_uuid)
     _require_parcel_build_access(db, parcel, identity)
     row = (
@@ -529,6 +641,7 @@ def delete_parcel_instance(
         item.deployed_count = max(0, item.deployed_count - 1)
     db.delete(row)
     db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/parcels/{parcel_uuid}/instances")
@@ -564,3 +677,468 @@ def delete_owned_item_instances(
         item.deployed_count = max(0, item.deployed_count - count)
     db.commit()
     return {"deleted": count}
+
+
+class RezSceneRequest(BaseModel):
+    region_name: str = Field(min_length=1, max_length=128)
+    parcel_uuid: str = Field(default="", max_length=128)
+    region_corner: str = Field(default="", max_length=128)
+    anchor_x: float = 0.0
+    anchor_y: float = 0.0
+    anchor_z: float = 0.0
+    placement_mode: str = Field(default="parcel_center", max_length=32)
+    rotation_yaw_deg: float = 0.0
+    elevation_mode: str = Field(default="parcel_ground", max_length=32)
+    fixed_altitude_m: float | None = None
+    hide_outside_parcel: bool = True
+
+
+def _avatar_gateway_id(db: Session, identity: SLIdentity) -> str:
+    """Resolve or auto-provision an internal gateway row for the avatar so users never enter tokens."""
+    owner_key = f"avatar:{identity.avatar_uuid}"
+    existing = (
+        db.query(GatewayCredential)
+        .filter(GatewayCredential.owner_id == owner_key, GatewayCredential.revoked.is_(False))
+        .order_by(GatewayCredential.created_at.asc())
+        .first()
+    )
+    if existing is not None:
+        return existing.id
+    gw_id = f"gw_av_{hashlib.sha256(identity.avatar_uuid.encode('utf-8')).hexdigest()[:16]}"
+    by_id = db.query(GatewayCredential).filter(GatewayCredential.id == gw_id).one_or_none()
+    if by_id is not None:
+        return by_id.id
+    placeholder_hash = hash_token(f"avatar-auto:{identity.avatar_uuid}:{new_opaque_id('gw_')}")
+    gw = GatewayCredential(
+        id=gw_id,
+        owner_id=owner_key,
+        token_hash=placeholder_hash,
+        label=f"Avatar: {identity.username or identity.avatar_uuid}",
+        revoked=False,
+    )
+    db.add(gw)
+    db.flush()
+    return gw.id
+
+
+def _binding_summary(b: RegionBinding) -> dict[str, Any]:
+    return {
+        "id": b.id,
+        "gateway_id": b.gateway_id,
+        "scene_id": b.scene_id,
+        "region_name": b.region_name,
+        "region_corner": b.region_corner,
+        "parcel_id": b.parcel_id,
+        "anchor_x": b.anchor_x,
+        "anchor_y": b.anchor_y,
+        "anchor_z": b.anchor_z,
+        "placement_mode": b.placement_mode or "parcel_center",
+        "rotation_yaw_deg": b.rotation_yaw_deg or 0.0,
+        "elevation_mode": b.elevation_mode or "parcel_ground",
+        "fixed_altitude_m": b.fixed_altitude_m,
+        "hide_outside_parcel": bool(b.hide_outside_parcel),
+        "enabled": bool(b.enabled),
+    }
+
+
+def _normalize_avatar_name(raw: str) -> str:
+    name = " ".join((raw or "").strip().lower().split())
+    if name.endswith(" resident"):
+        name = name[: -len(" resident")].strip()
+    return name
+
+
+def _allowed_scene_avatars(db: Session) -> set[str]:
+    raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
+    allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
+    rows = db.query(InRealmSceneAllowedAvatar.avatar_name).all()
+    for (name,) in rows:
+        norm = _normalize_avatar_name(name)
+        if norm:
+            allowed.add(norm)
+    return allowed
+
+
+def _avatar_is_authorized_for_scenes(db: Session, identity: SLIdentity) -> bool:
+    allowed = _allowed_scene_avatars(db)
+    if not allowed:
+        return True
+    return _normalize_avatar_name(identity.username) in allowed
+
+
+def _require_scene_rez_avatar(db: Session, identity: SLIdentity) -> None:
+    if not _avatar_is_authorized_for_scenes(db, identity):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Avatar '{identity.username or identity.avatar_uuid}' is not authorized to use or rez scenes",
+        )
+
+
+class SceneAllowedAvatarCreate(BaseModel):
+    avatar_name: str = Field(min_length=1, max_length=128)
+    label: str = Field(default="", max_length=128)
+    price_linden_per_week_scene: int = Field(default=65, ge=0, le=1000000)
+    max_concurrent_scenes: int = Field(default=1, ge=1, le=1000)
+    paid_balance_linden: int = Field(default=0, ge=-1000000, le=10000000)
+    auto_bill_enabled: bool = True
+
+
+class SceneUserTopupRequest(BaseModel):
+    amount_linden: int = Field(gt=0, le=10000000)
+
+
+def _scene_user_to_dict(r: InRealmSceneAllowedAvatar) -> dict[str, Any]:
+    price = max(0, int(r.price_linden_per_week_scene or 0))
+    scenes = max(1, int(r.max_concurrent_scenes or 1))
+    weekly_cost = price * scenes
+    balance = int(r.paid_balance_linden or 0)
+    next_bill = (r.last_billed_at + timedelta(days=7)) if r.last_billed_at else None
+    if balance < 0:
+        status_label = "overdue"
+    elif weekly_cost > 0 and balance < weekly_cost:
+        status_label = "low_balance"
+    else:
+        status_label = "active"
+    return {
+        "avatar_name": r.avatar_name,
+        "label": r.label or "",
+        "source": "database",
+        "price_linden_per_week_scene": price,
+        "max_concurrent_scenes": scenes,
+        "weekly_cost_linden": weekly_cost,
+        "paid_balance_linden": balance,
+        "auto_bill_enabled": bool(r.auto_bill_enabled),
+        "last_billed_at": r.last_billed_at.isoformat() if r.last_billed_at else None,
+        "next_bill_at": next_bill.isoformat() if next_bill else None,
+        "billing_status": status_label,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+    }
+
+
+def _apply_due_billing_for_row(r: InRealmSceneAllowedAvatar, now: datetime) -> int:
+    """Deduct weekly fee if auto_bill_enabled and due (>=7 days since last_billed_at, or never billed).
+
+    Returns the amount deducted (0 if not due).
+    """
+    if not r.auto_bill_enabled:
+        return 0
+    weekly_cost = max(0, int(r.price_linden_per_week_scene or 0)) * max(1, int(r.max_concurrent_scenes or 1))
+    if weekly_cost <= 0:
+        return 0
+    last = r.last_billed_at
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    if last is not None and (now - last) < timedelta(days=7):
+        return 0
+    r.paid_balance_linden = int(r.paid_balance_linden or 0) - weekly_cost
+    r.last_billed_at = now
+    return weekly_cost
+
+
+@router.get("/owner/scene-users")
+def owner_list_scene_users(
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List database-managed and env-configured SL avatars authorized to use/rez scenes."""
+    rows = (
+        db.query(InRealmSceneAllowedAvatar)
+        .order_by(InRealmSceneAllowedAvatar.avatar_name.asc())
+        .all()
+    )
+    env_raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
+    env_avatars = sorted({_normalize_avatar_name(item) for item in env_raw.split(",") if _normalize_avatar_name(item)})
+    return {
+        "owner_id": owner_id,
+        "users": [_scene_user_to_dict(r) for r in rows],
+        "env_users": env_avatars,
+    }
+
+
+@router.post("/owner/scene-users", status_code=201)
+def owner_add_scene_user(
+    body: SceneAllowedAvatarCreate,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Add or update an SL avatar name and its L$/week billing settings in the database."""
+    norm = _normalize_avatar_name(body.avatar_name)
+    if not norm:
+        raise HTTPException(status_code=422, detail="Avatar name cannot be empty")
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        row = InRealmSceneAllowedAvatar(
+            avatar_name=norm,
+            label=(body.label or "").strip(),
+            price_linden_per_week_scene=body.price_linden_per_week_scene,
+            max_concurrent_scenes=body.max_concurrent_scenes,
+            paid_balance_linden=body.paid_balance_linden,
+            auto_bill_enabled=body.auto_bill_enabled,
+        )
+        db.add(row)
+    else:
+        row.label = (body.label or "").strip()
+        row.price_linden_per_week_scene = body.price_linden_per_week_scene
+        row.max_concurrent_scenes = body.max_concurrent_scenes
+        row.paid_balance_linden = body.paid_balance_linden
+        row.auto_bill_enabled = body.auto_bill_enabled
+    db.commit()
+    db.refresh(row)
+    return _scene_user_to_dict(row)
+
+
+@router.post("/owner/scene-users/{avatar_name}/topup")
+def owner_topup_scene_user(
+    avatar_name: str,
+    body: SceneUserTopupRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Record a Linden Dollar (L$) payment for a scene user."""
+    norm = _normalize_avatar_name(avatar_name)
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scene user not found")
+    row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(body.amount_linden)
+    db.commit()
+    db.refresh(row)
+    return _scene_user_to_dict(row)
+
+
+@router.post("/owner/scene-users/run-billing")
+def owner_run_scene_user_billing(
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Run idempotent weekly auto-billing for all due scene users."""
+    now = datetime.now(timezone.utc)
+    rows = db.query(InRealmSceneAllowedAvatar).all()
+    charged: list[dict[str, Any]] = []
+    total_charged = 0
+    for r in rows:
+        amount = _apply_due_billing_for_row(r, now)
+        if amount > 0:
+            total_charged += amount
+            charged.append({
+                "avatar_name": r.avatar_name,
+                "amount_linden": amount,
+                "paid_balance_linden": r.paid_balance_linden,
+            })
+    if charged:
+        db.commit()
+    return {
+        "charged_count": len(charged),
+        "total_charged_linden": total_charged,
+        "charged": charged,
+    }
+
+
+@router.delete("/owner/scene-users/{avatar_name}", status_code=204, response_class=Response)
+def owner_delete_scene_user(
+    avatar_name: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Remove an SL avatar name from the database scene allowlist."""
+    norm = _normalize_avatar_name(avatar_name)
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scene user not found")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/scenes")
+def list_rezzable_scenes(
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List scenes this avatar can rez, including any currently active parcel binding (no token input)."""
+    authorized = _avatar_is_authorized_for_scenes(db, identity)
+    items = []
+    if authorized:
+        scenes = db.query(Scene).filter(Scene.status == "published", Scene.visibility == "public").order_by(Scene.updated_at.desc()).all()
+        for s in scenes:
+            active = (
+                db.query(RegionBinding)
+                .filter(RegionBinding.scene_id == s.id, RegionBinding.enabled.is_(True))
+                .order_by(RegionBinding.id.desc())
+                .first()
+            )
+            items.append({
+                "scene_id": s.id,
+                "title": s.title,
+                "description": s.description,
+                "current_revision": s.current_revision,
+                "active_binding": _binding_summary(active) if active else None,
+            })
+    return {
+        "avatar_uuid": identity.avatar_uuid,
+        "avatar_name": identity.username,
+        "authorized": authorized,
+        "scenes": items,
+    }
+
+
+@router.post("/scenes/{scene_id}/rez")
+def rez_scene_for_avatar(
+    scene_id: str,
+    body: RezSceneRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
+    _require_scene_rez_avatar(db, identity)
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found or not published")
+    if scene.visibility in {"private", "unlisted"}:
+        grant = db.query(SceneAvatarGrant).filter(
+            SceneAvatarGrant.scene_id == scene.id,
+            SceneAvatarGrant.avatar_uuid == identity.avatar_uuid,
+            SceneAvatarGrant.enabled.is_(True),
+        ).one_or_none()
+        if grant is None:
+            raise HTTPException(
+                status_code=403,
+                detail="This non-public scene requires an active scene-specific avatar grant",
+            )
+
+    target_region = body.region_name.strip()
+    target_parcel = body.parcel_uuid.strip()
+    if target_parcel:
+        target_parcel = _parcel_uuid(target_parcel)
+        _require_parcel_build_access(db, target_parcel, identity)
+
+    gw_id = _avatar_gateway_id(db, identity)
+
+    # Atomically disable any previous active binding for this scene on a different region/parcel.
+    existing_rows = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id).all()
+    unbound: list[dict[str, Any]] = []
+    target_row: RegionBinding | None = None
+    for row in existing_rows:
+        same_target = (
+            (row.region_name or "").strip().lower() == target_region.lower()
+            and (row.parcel_id or "").strip().lower() == target_parcel.lower()
+        )
+        if same_target:
+            target_row = row
+        elif row.enabled:
+            row.enabled = False
+            unbound.append({
+                "id": row.id,
+                "region_name": row.region_name,
+                "parcel_id": row.parcel_id,
+            })
+
+    if target_row is None:
+        target_row = RegionBinding(
+            gateway_id=gw_id,
+            scene_id=scene.id,
+            region_name=target_region,
+            region_corner=body.region_corner.strip(),
+            parcel_id=target_parcel,
+            anchor_x=body.anchor_x,
+            anchor_y=body.anchor_y,
+            anchor_z=body.anchor_z,
+            placement_mode=body.placement_mode,
+            rotation_yaw_deg=body.rotation_yaw_deg,
+            elevation_mode=body.elevation_mode,
+            fixed_altitude_m=body.fixed_altitude_m,
+            hide_outside_parcel=body.hide_outside_parcel,
+            enabled=True,
+        )
+        db.add(target_row)
+    else:
+        target_row.gateway_id = gw_id
+        target_row.region_corner = body.region_corner.strip()
+        target_row.anchor_x = body.anchor_x
+        target_row.anchor_y = body.anchor_y
+        target_row.anchor_z = body.anchor_z
+        target_row.placement_mode = body.placement_mode
+        target_row.rotation_yaw_deg = body.rotation_yaw_deg
+        target_row.elevation_mode = body.elevation_mode
+        target_row.fixed_altitude_m = body.fixed_altitude_m
+        target_row.hide_outside_parcel = body.hide_outside_parcel
+        target_row.enabled = True
+
+    db.commit()
+    db.refresh(target_row)
+    return {
+        "scene_id": scene.id,
+        "scene_title": scene.title,
+        "avatar_name": identity.username,
+        "avatar_uuid": identity.avatar_uuid,
+        "binding": _binding_summary(target_row),
+        "unbound_bindings": unbound,
+    }
+
+
+class SaveScenePlacementRequest(BaseModel):
+    region_name: str = Field(default="", max_length=128)
+    anchor_x: float | None = None
+    anchor_y: float | None = None
+    anchor_z: float | None = None
+    rotation_yaw_deg: float | None = None
+    audio_stream_url: str | None = Field(default=None, max_length=1024)
+    env_settings: dict[str, Any] | None = None
+
+@router.post("/scenes/{scene_id}/placement")
+def save_scene_placement_and_env(
+    scene_id: str,
+    body: SaveScenePlacementRequest,
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Save scene anchor/yaw and shared environment settings using SL identity HMAC (no gateway token)."""
+    _require_scene_rez_avatar(db, identity)
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+
+    updated_binding = None
+    q = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
+    if body.region_name.strip():
+        q = q.filter(RegionBinding.region_name.ilike(body.region_name.strip()))
+    binding = q.order_by(RegionBinding.id.desc()).first()
+    if binding is not None:
+        if body.anchor_x is not None:
+            binding.anchor_x = body.anchor_x
+        if body.anchor_y is not None:
+            binding.anchor_y = body.anchor_y
+        if body.anchor_z is not None:
+            binding.anchor_z = body.anchor_z
+            binding.elevation_mode = "fixed_altitude"
+            binding.fixed_altitude_m = body.anchor_z
+            binding.placement_mode = "manual_anchor"
+        if body.rotation_yaw_deg is not None:
+            binding.rotation_yaw_deg = body.rotation_yaw_deg
+        updated_binding = binding
+
+    if (body.env_settings is not None or body.audio_stream_url is not None) and scene.current_revision >= 1:
+        rev = (
+            db.query(SceneRevision)
+            .filter(
+                SceneRevision.scene_id == scene.id,
+                SceneRevision.revision_number == scene.current_revision,
+            )
+            .one_or_none()
+        )
+        if rev is not None:
+            manifest = json.loads(rev.manifest_json or "{}")
+            if body.env_settings is not None:
+                manifest["env_settings"] = body.env_settings
+            if body.audio_stream_url is not None:
+                manifest["audio_stream_url"] = body.audio_stream_url
+            rev.manifest_json = json.dumps(manifest, ensure_ascii=False)
+
+    db.commit()
+    if updated_binding is not None:
+        db.refresh(updated_binding)
+    return {
+        "ok": True,
+        "scene_id": scene.id,
+        "avatar_name": identity.username,
+        "binding": _binding_summary(updated_binding) if updated_binding else None,
+    }

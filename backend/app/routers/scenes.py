@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import MAX_ASSET_BYTES
 from ..database import get_db
-from ..models import Asset, RevisionAsset, Scene, SceneRevision
+from ..models import Asset, RevisionAsset, Scene, SceneAvatarGrant, SceneRevision
 from ..schemas import AssetIntegrityAuditIn, AssetIntegrityAuditOut, AssetIntegrityAuditItem, AssetRepairOut, RevisionCompareOut, RevisionCreate, RevisionOut, SceneAssetInventoryOut, SceneAssetOut, SceneCreate, SceneOut, SceneUpdate
 from ..security import new_opaque_id, require_owner
 from .. import storage
@@ -125,6 +126,89 @@ def update_scene(
     db.commit()
     db.refresh(scene)
     return _scene_out(scene)
+
+
+@router.get("/{scene_id}/avatar-grants")
+def list_scene_avatar_grants(
+    scene_id: str,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> dict:
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    rows = (
+        db.query(SceneAvatarGrant)
+        .filter(SceneAvatarGrant.scene_id == scene_id, SceneAvatarGrant.enabled.is_(True))
+        .order_by(SceneAvatarGrant.created_at.asc())
+        .all()
+    )
+    return {"scene_id": scene_id, "grants": [
+        {"grant_id": row.id, "avatar_uuid": row.avatar_uuid, "created_at": row.created_at}
+        for row in rows
+    ]}
+
+
+@router.put("/{scene_id}/avatar-grants/{avatar_uuid}", status_code=201)
+def grant_scene_avatar(
+    scene_id: str,
+    avatar_uuid: str,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> dict:
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    try:
+        normalized_uuid = str(uuid.UUID(avatar_uuid.strip())).lower()
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
+    row = db.query(SceneAvatarGrant).filter(
+        SceneAvatarGrant.scene_id == scene_id,
+        SceneAvatarGrant.avatar_uuid == normalized_uuid,
+    ).one_or_none()
+    if row is None:
+        row = SceneAvatarGrant(
+            id=new_opaque_id("sag_"),
+            scene_id=scene_id,
+            avatar_uuid=normalized_uuid,
+            granted_by_owner_id=owner_id,
+            enabled=True,
+        )
+        db.add(row)
+    else:
+        row.enabled = True
+        row.revoked_at = None
+        row.granted_by_owner_id = owner_id
+    db.commit()
+    return {"scene_id": scene_id, "avatar_uuid": normalized_uuid, "enabled": True}
+
+
+@router.delete("/{scene_id}/avatar-grants/{avatar_uuid}")
+def revoke_scene_avatar(
+    scene_id: str,
+    avatar_uuid: str,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> dict:
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    try:
+        normalized_uuid = str(uuid.UUID(avatar_uuid.strip())).lower()
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
+    row = db.query(SceneAvatarGrant).filter(
+        SceneAvatarGrant.scene_id == scene_id,
+        SceneAvatarGrant.avatar_uuid == normalized_uuid,
+        SceneAvatarGrant.enabled.is_(True),
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Active scene avatar grant not found")
+    row.enabled = False
+    row.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"scene_id": scene_id, "avatar_uuid": normalized_uuid, "enabled": False}
 
 
 @router.post("/{scene_id}/duplicate", response_model=SceneOut, status_code=201)

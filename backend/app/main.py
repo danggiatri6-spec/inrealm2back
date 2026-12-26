@@ -1,6 +1,7 @@
 """InRealm2 Cloud API entrypoint."""
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -16,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, imago_bridge
+from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, imago_bridge, streams, viewer_sessions
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -50,11 +51,17 @@ def _openapi_with_auth_schemes() -> dict:
                 "name": "X-InRealm-Provisioning-Key",
                 "description": "Privileged provisioning credential; server-side use only.",
             },
-            "SLViewerIdentity": {
+            "ViewerSession": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "opaque",
+                "description": "Per-session opaque viewer token minted by server-side provisioning for one attested SL avatar.",
+            },
+            "StreamPublisherToken": {
                 "type": "apiKey",
                 "in": "header",
-                "name": "X-InRealm-SL-Avatar-UUID",
-                "description": "SL viewer identity assertion; username, timestamp, signature, and nonce headers are also required.",
+                "name": "X-InRealm-Stream-Publisher",
+                "description": "Session-scoped publisher token returned once when a stream session is created.",
             },
             "ImagoExportToken": {
                 "type": "http",
@@ -81,10 +88,14 @@ def _openapi_with_auth_schemes() -> dict:
                 security = [{"ProvisioningKey": []}]
             elif path.startswith("/api/v1/integrations/imago/"):
                 security = [{"ImagoExportToken": []}]
+            elif path in {"/api/v1/stream/sessions", "/api/v1/stream/sessions/{session_id}"}:
+                security = [{"OwnerApiKey": []}, {"OwnerBearer": []}]
+            elif path.startswith("/api/v1/stream/sessions"):
+                security = [{"OwnerApiKey": []}, {"OwnerBearer": []}, {"StreamPublisherToken": []}]
             elif path.startswith("/api/v1/sl/"):
                 security = [{"GatewayToken": []}]
             elif path.startswith("/api/v1/inrealm/") and path != "/api/v1/inrealm/guest-orders":
-                security = [{"SLViewerIdentity": []}]
+                security = [{"ViewerSession": []}]
             elif (
                 path.startswith("/api/v1/scenes")
                 or path.startswith("/api/v1/gateways")
@@ -108,11 +119,8 @@ def _openapi_with_auth_schemes() -> dict:
                             "x-api-key",
                             "x-inrealm-provisioning-key",
                             "x-inrealm-gateway",
-                            "x-inrealm-sl-avatar-uuid",
-                            "x-inrealm-sl-username",
-                            "x-inrealm-sl-timestamp",
-                            "x-inrealm-sl-signature",
-                            "x-inrealm-sl-nonce",
+                            "x-inrealm-stream-publisher",
+                            "x-inrealm-viewer-session",
                         }
                     )
                 ]
@@ -262,12 +270,9 @@ app.add_middleware(
         "Content-Type",
         "X-API-Key",
         "X-InRealm-Gateway",
+        "X-InRealm-Stream-Publisher",
         "X-InRealm-Provisioning-Key",
-        "X-InRealm-SL-Avatar-UUID",
-        "X-InRealm-SL-Username",
-        "X-InRealm-SL-Timestamp",
-        "X-InRealm-SL-Signature",
-        "X-InRealm-SL-Nonce",
+        "X-InRealm-Viewer-Session",
     ],
 )
 
@@ -275,11 +280,14 @@ app.include_router(owners.router)
 app.include_router(scenes.router)
 app.include_router(gateways.router)
 app.include_router(sl.router)
+app.include_router(sl.public_router)
 app.include_router(inrealm.router)
 app.include_router(preview.router)
 app.include_router(packs.router)
 app.include_router(deployments.router)
 app.include_router(imago_bridge.router)
+app.include_router(streams.router)
+app.include_router(viewer_sessions.router)
 
 
 
@@ -313,8 +321,28 @@ async def digest_lock_unavailable(request: Request, exc: DigestLockUnavailable):
 
 
 @app.on_event("startup")
-def on_startup() -> None:
+async def on_startup() -> None:
     init_db()
+    from .services.stream_signaling import start_signaling_hub
+    from .services.stream_lifecycle import run_stream_expiry_sweeper
+    await start_signaling_hub()
+    app.state.stream_expiry_stop = asyncio.Event()
+    app.state.stream_expiry_task = asyncio.create_task(
+        run_stream_expiry_sweeper(app.state.stream_expiry_stop),
+        name="inrealm-stream-expiry-sweeper",
+    )
+
+
+@app.on_event("shutdown")
+async def on_shutdown() -> None:
+    from .services.stream_signaling import stop_signaling_hub
+    stop_event = getattr(app.state, "stream_expiry_stop", None)
+    task = getattr(app.state, "stream_expiry_task", None)
+    if stop_event is not None:
+        stop_event.set()
+    if task is not None:
+        await task
+    await stop_signaling_hub()
 
 
 @app.get("/api/health/live")
