@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
 import re
 import time
@@ -131,24 +132,68 @@ def resolve_viewer_session(
     return row
 
 
+_SL_HMAC_MAX_SKEW_SECONDS = 300
+_SL_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _verify_sl_hmac_identity(
+    avatar_uuid: str | None,
+    username: str | None,
+    timestamp: str | None,
+    nonce: str | None,
+    signature: str | None,
+) -> SLIdentity | None:
+    secret = os.getenv("INREALM_VIEWER_SECRET", "").strip()
+    if not secret or not (avatar_uuid and username and timestamp and nonce and signature):
+        return None
+    clean_uuid = avatar_uuid.strip().lower()
+    clean_user = username.strip()
+    clean_ts = timestamp.strip()
+    clean_nonce = nonce.strip()
+    clean_sig = signature.strip().lower()
+    if not _SL_UUID_RE.match(clean_uuid) or not clean_user or len(clean_user) > 128 or not clean_nonce or len(clean_nonce) > 128:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL identity headers")
+    try:
+        ts_val = int(clean_ts)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL timestamp") from exc
+    if abs(int(time.time()) - ts_val) > _SL_HMAC_MAX_SKEW_SECONDS:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="SL signature expired")
+    payload = f"{clean_uuid}|{clean_user}|{clean_ts}|{clean_nonce}".encode("utf-8")
+    expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, clean_sig):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid SL signature")
+    return SLIdentity(avatar_uuid=clean_uuid, username=clean_user, session_id="sl-hmac")
+
+
 def require_sl_avatar(
     authorization: Annotated[str | None, Header()] = None,
     x_viewer_session: Annotated[str | None, Header(alias="X-InRealm-Viewer-Session")] = None,
+    x_sl_avatar_uuid: Annotated[str | None, Header(alias="X-InRealm-SL-Avatar-UUID")] = None,
+    x_sl_username: Annotated[str | None, Header(alias="X-InRealm-SL-Username")] = None,
+    x_sl_timestamp: Annotated[str | None, Header(alias="X-InRealm-SL-Timestamp")] = None,
+    x_sl_nonce: Annotated[str | None, Header(alias="X-InRealm-SL-Nonce")] = None,
+    x_sl_signature: Annotated[str | None, Header(alias="X-InRealm-SL-Signature")] = None,
     db: Session = Depends(get_db),
 ) -> SLIdentity:
-    """Authenticate an SL avatar exclusively through a server-issued viewer session.
+    """Authenticate an SL avatar via viewer session token, or HMAC-signed SL key.
 
-    Removed the previous shared-HMAC design (a long-lived secret embedded in the
-    public viewer could be extracted and used to sign arbitrary avatar UUIDs)
-    and the development fallback that trusted unsigned identity headers. Now:
-
-    * the avatar UUID and username come from the ``viewer_sessions`` row that
-      the bearer token hashes to, never from ``X-InRealm-SL-*`` headers;
-    * only provisioning-key holders can mint a session, bound to an attested
-      avatar, with a bounded TTL and explicit revocation;
-    * when no valid session exists the endpoint fails closed with 401, so
-      purchase/inventory/parcel APIs cannot be reached with a self-asserted UUID.
+    Server-issued ``viewer_sessions`` tokens always take precedence. When no
+    bearer/session token is provided and ``INREALM_VIEWER_SECRET`` is configured,
+    clients presenting the Viewer's single ``Key:`` HMAC-SHA256 signature are
+    verified in constant time with a 300s timestamp window.
     """
+    token = _extract_bearer_or_viewer_token(authorization, x_viewer_session)
+    if not token:
+        signed_identity = _verify_sl_hmac_identity(
+            avatar_uuid=x_sl_avatar_uuid,
+            username=x_sl_username,
+            timestamp=x_sl_timestamp,
+            nonce=x_sl_nonce,
+            signature=x_sl_signature,
+        )
+        if signed_identity is not None:
+            return signed_identity
     row = resolve_viewer_session(
         authorization=authorization, x_viewer_session=x_viewer_session, db=db
     )
