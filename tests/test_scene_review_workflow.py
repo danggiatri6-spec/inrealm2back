@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -50,7 +51,9 @@ class SceneReviewWorkflowTests(unittest.TestCase):
 
                     # SceneUpdate deliberately has no status field; an owner
                     # cannot publish by sending status="published" to PATCH.
-                    body = SceneUpdate(title="Edited while pending", status="published")
+                    with self.assertRaises(ValidationError):
+                        SceneUpdate(title="Edited while pending", status="published")
+                    body = SceneUpdate(title="Edited while pending")
                     self.assertFalse(hasattr(body, "status"))
                     updated = update_scene(
                         "scene-review",
