@@ -1219,3 +1219,106 @@ def provisioning_terminal_payment(
         "paid_balance_linden": int(row.paid_balance_linden or 0),
         "viewer_key": os.getenv("INREALM_VIEWER_SECRET", "").strip(),
     }
+
+
+class MarketplaceOrderRequest(BaseModel):
+    order_id: str = Field(min_length=2, max_length=128)
+    buyer_uuid: str = Field(default="", max_length=64)
+    buyer_name: str = Field(min_length=1, max_length=128)
+    amount_linden: int = Field(ge=1, le=1000000)
+    product_id: str = Field(default="", max_length=64)
+    plan: str = Field(default="marketplace_topup", max_length=32)
+
+
+_SEEN_MP_ORDER_IDS: set[str] = set()
+_PENDING_IM_NOTIFICATIONS: list[dict[str, Any]] = []
+
+
+@router.post("/provisioning/marketplace-ans")
+def provisioning_marketplace_ans(
+    body: MarketplaceOrderRequest,
+    db: Session = Depends(get_db),
+    x_provisioning_key: str | None = Header(default=None, alias="X-Provisioning-Key"),
+) -> dict[str, Any]:
+    """Receive an SL Marketplace order notification (ANS/relay) and sync L$ balance into the unified ledger."""
+    from ..config import PROVISIONING_KEY
+    import hmac, os
+
+    if not PROVISIONING_KEY or not x_provisioning_key or not hmac.compare_digest(x_provisioning_key.strip(), PROVISIONING_KEY):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid provisioning key")
+
+    order_key = f"mp:{body.order_id.strip()}"
+    norm = _normalize_avatar_name(body.buyer_name)
+    if not norm:
+        raise HTTPException(status_code=400, detail="Invalid buyer_name")
+
+    if order_key in _SEEN_MP_ORDER_IDS:
+        row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+        return {
+            "ok": True,
+            "duplicate": True,
+            "order_id": body.order_id,
+            "avatar_name": norm,
+            "paid_balance_linden": int(row.paid_balance_linden or 0) if row else 0,
+        }
+
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        row = InRealmSceneAllowedAvatar(
+            avatar_name=norm,
+            enabled=True,
+            max_concurrent_scenes=1,
+            weekly_cost_linden=100,
+            paid_balance_linden=int(body.amount_linden),
+            auto_bill_enabled=True,
+        )
+        db.add(row)
+    else:
+        row.enabled = True
+        row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(body.amount_linden)
+
+    db.commit()
+    db.refresh(row)
+
+    if len(_SEEN_MP_ORDER_IDS) > 5000:
+        _SEEN_MP_ORDER_IDS.clear()
+    _SEEN_MP_ORDER_IDS.add(order_key)
+
+    viewer_key = os.getenv("INREALM_VIEWER_SECRET", "").strip()
+    if body.buyer_uuid.strip():
+        _PENDING_IM_NOTIFICATIONS.append({
+            "order_id": body.order_id,
+            "avatar_uuid": body.buyer_uuid.strip(),
+            "avatar_name": row.avatar_name,
+            "amount_linden": int(body.amount_linden),
+            "plan": body.plan,
+            "paid_balance_linden": int(row.paid_balance_linden or 0),
+            "viewer_key": viewer_key if not body.plan.startswith("showroom_") else "",
+        })
+        if len(_PENDING_IM_NOTIFICATIONS) > 200:
+            del _PENDING_IM_NOTIFICATIONS[:-200]
+
+    return {
+        "ok": True,
+        "duplicate": False,
+        "order_id": body.order_id,
+        "avatar_name": row.avatar_name,
+        "plan": body.plan,
+        "paid_balance_linden": int(row.paid_balance_linden or 0),
+    }
+
+
+@router.get("/provisioning/pending-notifications")
+def provisioning_pending_notifications(
+    x_provisioning_key: str | None = Header(default=None, alias="X-Provisioning-Key"),
+) -> dict[str, Any]:
+    """Drain queued SL Marketplace IM delivery notifications for the in-world terminal to send."""
+    from ..config import PROVISIONING_KEY
+    import hmac
+
+    if not PROVISIONING_KEY or not x_provisioning_key or not hmac.compare_digest(x_provisioning_key.strip(), PROVISIONING_KEY):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid provisioning key")
+
+    items = list(_PENDING_IM_NOTIFICATIONS)
+    _PENDING_IM_NOTIFICATIONS.clear()
+    return {"ok": True, "notifications": items}
