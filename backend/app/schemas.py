@@ -45,7 +45,7 @@ class SceneUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=4000)
     visibility: str | None = Field(default=None, pattern="^(private|unlisted|public)$")
-    status: str | None = Field(default=None, pattern="^(draft|published)$")
+    # Status transitions are admin-controlled and intentionally not owner-editable.
 
 
 class SceneOut(BaseModel):
