@@ -29,4 +29,4 @@ jobs:
       - name: Compile backend and Scene Pack modules
         run: python -m compileall -q backend packages
       - name: Run tests
-        run: pytest -q
+        run: PYTHONPATH=. python -m pytest -q
