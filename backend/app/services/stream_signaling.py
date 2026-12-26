@@ -770,9 +770,9 @@ class SignalingHub:
             width, height, applied = payload.get("width"), payload.get("height"), payload.get("applied")
             if (isinstance(width, bool) or not isinstance(width, int)
                     or isinstance(height, bool) or not isinstance(height, int)
-                    or not (320 <= width <= 1920 and 320 <= height <= 1920)
+                    or not (320 <= width <= 1920 and 180 <= height <= 1920)
                     or width % 2 or height % 2 or not isinstance(applied, bool)):
-                raise SignalingError("invalid_viewport_result", "set_viewport_result requires bounded even dimensions and boolean applied")
+                raise SignalingError("invalid_viewport_result", "set_viewport_result requires bounded even width (320-1920), height (180-1920), and boolean applied")
             return {"to": _watcher_target(payload), "width": width, "height": height, "applied": applied}
         # set_quality_result
         preset = payload.get("preset")
@@ -878,7 +878,7 @@ class SignalingHub:
                     or isinstance(height, bool) or not isinstance(height, int)
                     or not (320 <= width <= 1920 and 320 <= height <= 1920)
                     or width % 2 or height % 2):
-                raise SignalingError("invalid_viewport", "width and height must be even integers from 320 to 1920")
+                raise SignalingError("invalid_viewport", "width must be even from 320 to 1920; height must be even from 180 to 1920")
             return {"from": client_id, "width": width, "height": height}
         return {"from": client_id}  # bye
 
