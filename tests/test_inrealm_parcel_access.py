@@ -64,6 +64,29 @@ class TestParcelBuildAccess(unittest.TestCase):
         db.query.return_value = query
         self.assertIsNone(_active_parcel_binding(db, PARCEL))
 
+    def test_stale_parcel_binding_region_context_does_not_grant_region_owner(self):
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = None
+        parcel_bindings = Mock()
+        parcel_bindings.filter.return_value = parcel_bindings
+        parcel_bindings.order_by.return_value = parcel_bindings
+        parcel_bindings.all.return_value = [RegionBinding(
+            id=3, gateway_id="gateway-1", scene_id="scene-1", parcel_id=PARCEL,
+            region_name="Old Region", region_corner="<0, 0, 0>", enabled=True,
+        )]
+        region_bindings = Mock()
+        region_bindings.filter.return_value = region_bindings
+        region_bindings.all.return_value = []
+        db = Mock()
+        db.query.side_effect = [acl_query, parcel_bindings, region_bindings]
+        result = get_parcel_build_permission(
+            PARCEL, SLIdentity(STRANGER, "player"), db,
+            region_name="Current Region", region_corner="<256, 0, 0>",
+        )
+        self.assertTrue(result["managed"])
+        self.assertFalse(result["canBuild"])
+
     def test_region_wide_binding_without_parcel_id_is_managed_and_denied(self):
         acl_query = Mock()
         acl_query.filter.return_value = acl_query
