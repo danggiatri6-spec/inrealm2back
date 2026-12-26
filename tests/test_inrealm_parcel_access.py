@@ -89,7 +89,7 @@ class TestParcelBuildAccess(unittest.TestCase):
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = RegionOwnerGrant(
             id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
-            region_corner="<0, 0, 0>", enabled=True,
+            region_corner="<0, 0, 0>", granted_by_owner_id="owner-console-1", enabled=True,
         )
         db.query.side_effect = [access_query, binding_query, grant_query]
 
@@ -200,6 +200,9 @@ class TestParcelBuildAccess(unittest.TestCase):
         source = inspect.getsource(inrealm.save_scene_placement_and_env)
         self.assertIn("_require_scene_binding_build_access(db, binding, identity)", source)
         self.assertNotIn("_require_scene_rez_avatar", source)
+        self.assertIn("region_name == region_name", source)
+        self.assertNotIn("if binding is None:\\n        binding = base_q.order_by", source)
+        self.assertIn("No active InRealm binding for this exact region", source)
 
     def test_scene_environment_write_requires_parcel_full_mode_acl(self):
         binding = RegionBinding(
