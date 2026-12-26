@@ -481,18 +481,24 @@ class GuestOrderIn(BaseModel):
 
 class ParcelInstanceCreate(BaseModel):
     inventory_item_id: str = Field(min_length=1, max_length=64)
+    region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(min_length=1, max_length=128)
     position: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     scale: list[float] = Field(default_factory=lambda: [1.0, 1.0, 1.0], min_length=3, max_length=3)
 
 
 class ParcelInstanceUpdate(BaseModel):
+    region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(min_length=1, max_length=128)
     position: list[float] | None = Field(default=None, min_length=3, max_length=3)
     rotation: list[float] | None = Field(default=None, min_length=3, max_length=3)
     scale: list[float] | None = Field(default=None, min_length=3, max_length=3)
 
 
 class CopyInstanceIn(BaseModel):
+    region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(min_length=1, max_length=128)
     offset: list[float] = Field(default_factory=lambda: [0.5, 0.0, 0.0], min_length=3, max_length=3)
 
 
@@ -729,7 +735,7 @@ def create_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, body.region_name, body.region_corner)
     item = (
         db.query(InRealmSLInventoryItem)
         .filter(
@@ -769,7 +775,7 @@ def copy_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, body.region_name, body.region_corner)
     source = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -817,7 +823,7 @@ def update_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, body.region_name, body.region_corner)
     row = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -843,11 +849,13 @@ def update_parcel_instance(
 def delete_parcel_instance(
     parcel_uuid: str,
     instance_id: str,
+    region_name: str = Query(min_length=1, max_length=128),
+    region_corner: str = Query(min_length=1, max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> Response:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, region_name, region_corner)
     row = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -871,11 +879,13 @@ def delete_parcel_instance(
 def delete_owned_item_instances(
     parcel_uuid: str,
     owned_item_id: str = Query(min_length=1, max_length=64),
+    region_name: str = Query(min_length=1, max_length=128),
+    region_corner: str = Query(min_length=1, max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, region_name, region_corner)
     rows = (
         db.query(InRealmParcelInstance)
         .filter(
