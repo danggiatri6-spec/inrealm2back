@@ -1190,15 +1190,13 @@ def provisioning_terminal_payment(
     if row is None:
         row = InRealmSceneAllowedAvatar(
             avatar_name=norm,
-            enabled=True,
+            label="",
             max_concurrent_scenes=1,
-            weekly_cost_linden=100,
             paid_balance_linden=int(body.amount_linden),
             auto_bill_enabled=True,
         )
         db.add(row)
     else:
-        row.enabled = True
         row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(body.amount_linden)
 
     # Re-enable any paused bindings for this avatar on rez plan payment
@@ -1266,15 +1264,13 @@ def provisioning_marketplace_ans(
     if row is None:
         row = InRealmSceneAllowedAvatar(
             avatar_name=norm,
-            enabled=True,
+            label="",
             max_concurrent_scenes=1,
-            weekly_cost_linden=100,
             paid_balance_linden=int(body.amount_linden),
             auto_bill_enabled=True,
         )
         db.add(row)
     else:
-        row.enabled = True
         row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(body.amount_linden)
 
     db.commit()
@@ -1347,7 +1343,7 @@ def provisioning_lookup_key(
         raise HTTPException(status_code=400, detail="Invalid avatar_name")
 
     row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
-    if row is None or not bool(row.enabled):
+    if row is None:
         raise HTTPException(status_code=404, detail="No active InRealm account found for this avatar")
 
     return {
