@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from backend.app.models import InRealmParcelAccess, RegionBinding, RegionOwnerGrant
 from backend.app.routers import inrealm
-from backend.app.routers.inrealm import _active_parcel_binding, _require_parcel_build_access, get_parcel_build_permission, region_owner_set_parcel_access
+from backend.app.routers.inrealm import _active_parcel_binding, _require_parcel_build_access, _resolve_scene_region_binding, get_parcel_build_permission, region_owner_set_parcel_access
 from backend.app.routers.inrealm import ParcelAccessUpdate
 from backend.app.security import SLIdentity
 
@@ -297,11 +297,26 @@ class TestParcelBuildAccess(unittest.TestCase):
         self.assertFalse(result["canBuild"])
         self.assertEqual(result["role"], "player")
 
+    def test_scene_binding_resolution_requires_exact_region_corner_when_ambiguous(self):
+        query = Mock()
+        query.filter.return_value = query
+        query.order_by.return_value = query
+        query.all.return_value = [
+            RegionBinding(id=1, gateway_id="g1", scene_id="scene-1", parcel_id=PARCEL, region_name="Test Region", region_corner="<0, 0, 0>", enabled=True),
+            RegionBinding(id=2, gateway_id="g1", scene_id="scene-1", parcel_id=PARCEL, region_name="Test Region", region_corner="<256, 0, 0>", enabled=True),
+        ]
+        db = Mock()
+        db.query.return_value = query
+        self.assertEqual(_resolve_scene_region_binding(db, "scene-1", "Test Region", "<256,0,0>").id, 2)
+        self.assertIsNone(_resolve_scene_region_binding(db, "scene-1", "Test Region", ""))
+
     def test_scene_environment_route_uses_parcel_acl_not_scene_rez_allowlist(self):
         source = inspect.getsource(inrealm.save_scene_placement_and_env)
         self.assertIn("_require_scene_binding_build_access(db, binding, identity)", source)
         self.assertNotIn("_require_scene_rez_avatar", source)
         self.assertIn("region_name == region_name", source)
+                self.assertIn("_resolve_scene_region_binding(db, scene.id, region_name, region_corner)", source)
+        self.assertIn("region_corner: str = Field", inspect.getsource(inrealm.SaveScenePlacementRequest))
         self.assertNotIn("if binding is None:\\n        binding = base_q.order_by", source)
         self.assertIn("No active InRealm binding for this exact region", source)
         permission_source = inspect.getsource(inrealm.get_parcel_build_permission)
