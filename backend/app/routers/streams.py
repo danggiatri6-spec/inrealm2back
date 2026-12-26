@@ -312,8 +312,79 @@ def bind_permanent_room(
     )
 
 
+@router.post("/public-sessions", response_model=StreamSessionCreated, status_code=status.HTTP_201_CREATED)
+async def create_public_password_session(
+    body: dict[str, Any],
+    db: Session = Depends(get_db),
+) -> StreamSessionCreated:
+    """Create a free, zero-Owner-Key stream session protected by a user-chosen password.
+
+    Reuses StreamSession.owner_id as ``pw:<salted_hash>`` so it persists across
+    server restarts with zero database migration and zero admin privilege.
+    """
+    room_code = str(body.get("room_code", "")).strip()
+    password = str(body.get("password", ""))
+    preset = str(body.get("quality_preset", "portrait480p24")).strip() or "portrait480p24"
+    allow_control = bool(body.get("allow_control", False))
+    if not _ROOM_CODE_RE.match(room_code):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid room_code format")
+    if len(password) < 4 or len(password) > 128:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be 4-128 characters")
+    if preset not in {"480p24", "540p30", "720p30", "portrait480p24", "portrait720p30"}:
+        preset = "portrait480p24"
+
+    now = _now()
+    owner_tag = "pw:" + hash_token(room_code + ":" + password)[:32]
+    ticket_hash = hash_token(room_code)
+    existing = db.query(StreamViewTicket).filter(StreamViewTicket.ticket_hash == ticket_hash).one_or_none()
+    if existing is not None:
+        prev = db.get(StreamSession, existing.session_id)
+        if prev is not None and not hmac.compare_digest(prev.owner_id, owner_tag):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Room code already bound with a different password")
+    raw_publisher_token = new_opaque_id("spt_", 32)
+    session = StreamSession(
+        id=new_opaque_id("ss_", 12),
+        owner_id=owner_tag,
+        publisher_token_hash=hash_token(raw_publisher_token),
+        status="pending",
+        quality_preset=preset,
+        max_watchers=1,
+        allow_control=allow_control,
+        created_at=now,
+        expires_at=now + timedelta(seconds=STREAM_SESSION_TTL),
+    )
+    db.add(session)
+    db.flush()
+
+    expires_at = _aware(session.expires_at)
+    if existing is not None:
+        existing.session_id = session.id
+        existing.created_at = now
+        existing.expires_at = expires_at
+        existing.redeemed_at = None
+        existing.revoked = False
+    else:
+        db.add(
+            StreamViewTicket(
+                id=new_opaque_id("tkt_", 12),
+                session_id=session.id,
+                ticket_hash=ticket_hash,
+                created_at=now,
+                expires_at=expires_at,
+                revoked=False,
+            )
+        )
+    db.commit()
+    db.refresh(session)
+    return StreamSessionCreated(publisher_token=raw_publisher_token, **await _session_out(session))
+
+
 @router.post("/tickets/{ticket}/redeem", response_model=StreamRedeemOut)
-def redeem_view_ticket(ticket: str, db: Session = Depends(get_db)) -> StreamRedeemOut:
+async def redeem_view_ticket(
+    ticket: str,
+    body: dict[str, Any] | None = None,
+    db: Session = Depends(get_db),
+) -> StreamRedeemOut:
     now = _now()
     generic_error = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invalid or expired ticket")
     if not ticket or len(ticket) > 256:
@@ -334,6 +405,13 @@ def redeem_view_ticket(ticket: str, db: Session = Depends(get_db)) -> StreamRede
         raise generic_error
     if _effective_status(session, now) == "ended":
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="Stream session has ended")
+
+    # Free password-protected room check (zero Owner API Key needed).
+    if session.owner_id.startswith("pw:"):
+        presented_pw = str((body or {}).get("password", ""))
+        expected_tag = "pw:" + hash_token(ticket + ":" + presented_pw)[:32]
+        if not presented_pw or not hmac.compare_digest(session.owner_id, expected_tag):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Room password required or incorrect")
 
     # Reusable while the Sidecar session remains live and unrevoked.
     # Record the first redemption timestamp without invalidating refreshes or phone switches.
