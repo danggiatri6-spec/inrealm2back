@@ -1,9 +1,72 @@
 from __future__ import annotations
 
+import json
 import unittest
 
-from app.services.stream_signaling import SignalingError, SignalingHub
+from app.services.stream_signaling import Connection, SignalingError, SignalingHub, _Channel
 
+
+class FakeSocket:
+    def __init__(self):
+        self.messages = []
+
+    async def send_text(self, message):
+        self.messages.append(message)
+
+
+class MobileStreamModeRelayTests(unittest.IsolatedAsyncioTestCase):
+    async def test_nearby_chat_does_not_require_avatar_control_permission(self):
+        hub = SignalingHub()
+        publisher_socket = FakeSocket()
+        publisher = Connection(
+            ws=publisher_socket, role="publisher",
+            session_id="session-1", client_id="publisher",
+        )
+        watcher = Connection(
+            ws=FakeSocket(), role="watcher",
+            session_id="session-1", client_id="watcher-1",
+            allow_control=False,
+        )
+        hub._channels["session-1"] = _Channel(
+            publisher=publisher,
+            watchers={"watcher-1": watcher},
+            allow_control=False,
+        )
+
+        await hub.relay_from_watcher(")
+        await hub.relay_from_watcher(watcher, "control", {
+            "command": "send_chat",
+            "args": {"channel": "local", "target_id": "", "text": "Hello"},
+            "seq": 1,
+        })
+        self.assertEqual(len(publisher_socket.messages), 1)
+        forwarded = json.loads(publisher_socket.messages[0])
+        self.assertEqual(forwarded["payload"]["command"], "send_chat")
+        self.assertEqual(forwarded["payload"]["args"]["text"], "Hello")
+
+    async def test_avatar_movement_still_requires_explicit_control_permission(self):
+        hub = SignalingHub()
+        publisher = Connection(
+            ws=FakeSocket(), role="publisher",
+            session_id="session-2", client_id="publisher",
+        )
+        watcher = Connection(
+            ws=FakeSocket(), role="watcher",
+            session_id="session-2", client_id="watcher-2",
+            allow_control=False,
+        )
+        hub._channels["session-2"] = _Channel(
+            publisher=publisher,
+            watchers={"watcher-2": watcher},
+            allow_control=False,
+        )
+        with self.assertRaises(SignalingError) as error:
+            await hub.relay_from_watcher(watcher, "control", {
+                "command": "move",
+                "args": {"x": 0.0, "y": 1.0, "run": False, "fly": False, "stand_up": False},
+                "seq": 1,
+            })
+        self.assertEqual(error.exception.code, "control_disabled")
 
 class MobileStreamModeRelayTests(unittest.TestCase):
     def test_watcher_mode_is_validated_and_forwarded(self) -> None:
