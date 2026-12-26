@@ -205,6 +205,12 @@ class CloudApiEndToEndTests(unittest.TestCase):
         )
         self.assertEqual(submitted.status_code, 200, submitted.text)
         self.assertEqual(submitted.json()["status"], "pending_review")
+        owner_publish_attempt = self.client.patch(
+            f"/api/v1/scenes/{scene_id}",
+            headers=owner_headers,
+            json={"status": "published"},
+        )
+        self.assertEqual(owner_publish_attempt.status_code, 422, owner_publish_attempt.text)
         with patch("backend.app.routers.owners.PROVISIONING_KEY", provisioning_key):
             approved = self.client.post(
                 f"/api/v1/scenes/admin/{scene_id}/approve",
