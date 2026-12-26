@@ -106,6 +106,38 @@ class SceneReviewWorkflowTests(unittest.TestCase):
             finally:
                 engine.dispose()
 
+    def test_first_scene_pack_revision_enters_pending_review_automatically(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = make_db(Path(tmp) / "first-import-review.db")
+            try:
+                with Session(engine) as db:
+                    db.add(Scene(
+                        id="scene-imported-from-imago",
+                        owner_id="owner-review",
+                        title="Imported Scene",
+                        status="draft",
+                        current_revision=0,
+                    ))
+                    db.commit()
+                    manifest = {
+                        "format": "inrealm-scene-pack",
+                        "formatVersion": 1,
+                        "scene": {"id": "scene-imported-from-imago", "title": "Imported Scene"},
+                        "content": {"models": []},
+                    }
+                    created = create_revision(
+                        "scene-imported-from-imago",
+                        RevisionCreate(manifest=manifest),
+                        owner_id="owner-review",
+                        db=db,
+                    )
+                    self.assertEqual(created.revision_number, 1)
+                with Session(engine) as verify:
+                    scene = verify.get(Scene, "scene-imported-from-imago")
+                    self.assertEqual(scene.status, "pending_review")
+            finally:
+                engine.dispose()
+
     def test_new_revision_of_published_scene_returns_to_pending_review(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             engine = make_db(Path(tmp) / "revision-review.db")
