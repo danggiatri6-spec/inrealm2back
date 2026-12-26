@@ -850,7 +850,7 @@ class SignalingHub:
             return {"from": client_id, "preset": preset}
         if message_type == "set_mode":
             mode = payload.get("mode")
-            if mode not in {"video", "voice_only", "text_only"}:
+            if not isinstance(mode, str) or mode not in {"video", "voice_only", "text_only"}:
                 raise SignalingError("invalid_stream_mode", "set_mode requires video, voice_only, or text_only")
             return {"from": client_id, "mode": mode}
         if message_type == "set_viewport":
