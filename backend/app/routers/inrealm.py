@@ -742,7 +742,7 @@ def _binding_summary(b: RegionBinding) -> dict[str, Any]:
 
 
 def _normalize_avatar_name(raw: str) -> str:
-    name = " ".join((raw or "").strip().lower().split())
+    name = " ".join((raw or "").replace(".", " ").strip().lower().split())
     if name.endswith(" resident"):
         name = name[: -len(" resident")].strip()
     return name
