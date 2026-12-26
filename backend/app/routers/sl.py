@@ -24,15 +24,15 @@ router = APIRouter(prefix="/api/v1/sl", tags=["secondlife"])
 public_router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
 
-def _normalize_region_corner(value: str) -> tuple[float, float, float] | str:
+def _normalize_region_corner(value: str) -> tuple[float, float] | str:
     raw = value.strip()
     if not raw:
         return ""
     try:
-        parts = raw.strip("<>").split(",")
-        if len(parts) != 3:
+        parts = [p.strip() for p in raw.strip("<>()[]").split(",") if p.strip() != ""]
+        if len(parts) not in (2, 3):
             return raw.casefold()
-        return tuple(round(float(part.strip()), 3) for part in parts)
+        return (round(float(parts[0]), 3), round(float(parts[1]), 3))
     except ValueError:
         return raw.casefold()
 
