@@ -255,15 +255,20 @@ def get_parcel_build_permission(
     ).one_or_none()
     active_bindings = _active_parcel_bindings(db, parcel)
     binding = _unambiguous_parcel_binding(active_bindings)
+    binding_context_mismatch = False
     if binding is not None and region_name.strip():
         if binding.region_name.strip().casefold() != region_name.strip().casefold():
             binding = None
+            binding_context_mismatch = True
         elif region_corner.strip() and (binding.region_corner or "").strip() and _normalize_region_corner(binding.region_corner) != _normalize_region_corner(region_corner):
             binding = None
+            binding_context_mismatch = True
     if binding is None:
         # Region-wide bindings may intentionally omit parcel_id. Resolve them
         # only against the exact Viewer region/corner, never by region name alone.
         binding = _active_region_binding_for_parcel_context(db, parcel, region_name, region_corner)
+        if binding is None and active_bindings and region_name.strip():
+            binding_context_mismatch = True
     region_owner = _has_region_owner_grant(db, identity, binding)
     # A region-wide binding (empty parcel_id) is not controlled by an ACL for
     # one parcel inside that region. Only the exact region-owner grant can
@@ -271,8 +276,8 @@ def get_parcel_build_permission(
     region_wide_binding = binding is not None and not (binding.parcel_id or "").strip()
     builders = _parcel_builder_avatar_uuids(access) if access is not None else set()
     owner_uuid = (access.parcel_owner_avatar_uuid or "").strip().casefold() if access is not None else ""
-    parcel_owner = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid.casefold() == owner_uuid)
-    builder = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid.casefold() in builders)
+    parcel_owner = bool(not region_wide_binding and not binding_context_mismatch and access and access.enabled and identity.avatar_uuid.casefold() == owner_uuid)
+    builder = bool(not region_wide_binding and not binding_context_mismatch and access and access.enabled and identity.avatar_uuid.casefold() in builders)
     can_build = bool(region_owner or parcel_owner or builder)
     # Ambiguous or region-wide active bindings are still managed; they must
     # never silently open Full Mode when no parcel ACL row exists.
