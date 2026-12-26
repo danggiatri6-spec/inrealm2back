@@ -319,6 +319,10 @@ def list_public_region_scenes(
                 )
             )
 
+        manifest_obj = json.loads(rev.manifest_json or "{}")
+        env_settings_obj = manifest_obj.get("env_settings") if isinstance(manifest_obj, dict) and isinstance(manifest_obj.get("env_settings"), dict) else {}
+        audio_url_str = str(manifest_obj.get("audio_stream_url") or "") if isinstance(manifest_obj, dict) else ""
+
         layers.append(
             RegionSceneLayerOut(
                 binding_id=b.id,
@@ -332,8 +336,10 @@ def list_public_region_scenes(
                 rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
                 elevation_mode=b.elevation_mode or "parcel_ground",
                 fixed_altitude_m=b.fixed_altitude_m,
+                env_settings=env_settings_obj,
+                audio_stream_url=audio_url_str,
                 hide_outside_parcel=b.hide_outside_parcel,
-                manifest=json.loads(rev.manifest_json),
+                manifest=manifest_obj,
                 assets=assets,
             )
         )
