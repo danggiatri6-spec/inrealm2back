@@ -1731,14 +1731,28 @@ def save_scene_placement_and_env(
     parcel_uuid = _parcel_uuid(body.parcel_uuid) if body.parcel_uuid.strip() else ""
     if not region_name:
         raise HTTPException(status_code=403, detail="Full Mode requires an exact active region binding")
-    # Resolve the exact region corner when available; an omitted corner is
-    # accepted only when all active deployments share one unambiguous scope.
-    binding = _resolve_scene_region_binding(db, scene.id, region_name, region_corner, parcel_uuid)
+    # Resolve the caller's own active binding for this scene+region first,
+    # then fall back to any matching binding in the region/corner.
+    gw_id = _avatar_gateway_id(db, identity)
+    binding = (
+        db.query(RegionBinding)
+        .filter(
+            RegionBinding.scene_id == scene.id,
+            RegionBinding.gateway_id == gw_id,
+            RegionBinding.enabled.is_(True),
+        )
+        .order_by(RegionBinding.id.desc())
+        .first()
+    )
+    if binding is None:
+        binding = _resolve_scene_region_binding(db, scene.id, region_name, region_corner, parcel_uuid)
     if binding is None:
         raise HTTPException(status_code=403, detail="No unambiguous active InRealm binding for this exact region/corner")
-    # Scene-use/rez eligibility is not Full Mode. Shared placement and
-    # environment writes require the current binding's parcel/region build ACL.
-    _require_scene_binding_build_access(db, binding, identity)
+    # Allow the avatar who rezzed this binding (or owns the private scene) to save its env/placement;
+    # otherwise require Full Mode parcel/region build ACL.
+    is_binding_owner = (binding.gateway_id == gw_id) or ((scene.owner_id or "") == f"avatar:{identity.avatar_uuid}")
+    if not is_binding_owner:
+        _require_scene_binding_build_access(db, binding, identity)
     if binding is not None:
         if body.anchor_x is not None:
             binding.anchor_x = body.anchor_x
