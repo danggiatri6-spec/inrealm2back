@@ -4,6 +4,7 @@ import unittest
 
 from app.services.stream_signaling import (
     MOBILE_CHAT_COMMANDS,
+    MOBILE_CONTROL_EVENTS,
     SignalingError,
     SignalingHub,
     WATCHER_RELAY_TYPES,
@@ -17,6 +18,9 @@ class MobileStreamModeRelayTests(unittest.TestCase):
 
     def test_nearby_chat_is_separate_from_touch_control_permission(self) -> None:
         self.assertIn("send_chat", MOBILE_CHAT_COMMANDS)
+
+    def test_audio_capability_event_is_relayable_to_watcher(self) -> None:
+        self.assertIn("media_capabilities", MOBILE_CONTROL_EVENTS)
 
     def test_set_mode_accepts_video_voice_and_text_modes(self) -> None:
         for mode in ("video", "voice_only", "text_only"):
