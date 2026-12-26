@@ -69,6 +69,15 @@ def _signaling_url(session_id: str) -> str:
     return f"{ws_base}/api/v1/stream/sessions/{session_id}/signal"
 
 
+_DEFAULT_STUN_SERVERS: list[dict[str, Any]] = [
+    {"urls": ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"]}
+]
+
+
+def _effective_ice_servers() -> list[dict]:
+    return list(STREAM_ICE_SERVERS) if STREAM_ICE_SERVERS else [dict(s) for s in _DEFAULT_STUN_SERVERS]
+
+
 def _build_view_ice_servers(
     servers: list[dict],
     session_id: str,
@@ -361,7 +370,7 @@ def redeem_view_ticket(ticket: str, db: Session = Depends(get_db)) -> StreamRede
         view_credential=raw_credential,
         credential_expires_at=credential_expires_at,
         signaling_url=_signaling_url(session.id),
-        ice_servers=_build_view_ice_servers(STREAM_ICE_SERVERS, session.id, credential_expires_at, STREAM_TURN_SHARED_SECRET),
+        ice_servers=_build_view_ice_servers(_effective_ice_servers(), session.id, credential_expires_at, STREAM_TURN_SHARED_SECRET),
         allow_control=bool(session.allow_control),
     )
 
@@ -556,7 +565,7 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
                     "role": "publisher",
                     "session_id": session_id,
                     "status": "live",
-                    "ice_servers": list(STREAM_ICE_SERVERS),
+                    "ice_servers": _effective_ice_servers(),
                     "heartbeat_seconds": sig.HEARTBEAT_SECONDS,
                 },
             )
@@ -589,7 +598,7 @@ async def stream_signaling(websocket: WebSocket, session_id: str) -> None:
                         "status": limits["status"],
                         "watcher_id": watcher_id,
                         "allow_control": limits.get("allow_control", False),
-                        "ice_servers": list(STREAM_ICE_SERVERS),
+                        "ice_servers": _effective_ice_servers(),
                         "heartbeat_seconds": sig.HEARTBEAT_SECONDS,
                     },
                 )
