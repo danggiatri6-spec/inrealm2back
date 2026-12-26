@@ -1209,13 +1209,24 @@ def provisioning_terminal_payment(
         _SEEN_TERMINAL_TX_IDS.clear()
     _SEEN_TERMINAL_TX_IDS.add(tx_id)
 
+    viewer_key = os.getenv("INREALM_VIEWER_SECRET", "").strip()
+    email_sent = _send_resend_payment_email(
+        db=db,
+        avatar_name=row.avatar_name,
+        amount_linden=int(body.amount_linden),
+        paid_balance_linden=int(row.paid_balance_linden or 0),
+        tx_id=tx_id,
+        plan=body.plan,
+        viewer_key=viewer_key,
+    )
     return {
         "ok": True,
         "duplicate": False,
         "avatar_name": row.avatar_name,
         "plan": body.plan,
         "paid_balance_linden": int(row.paid_balance_linden or 0),
-        "viewer_key": os.getenv("INREALM_VIEWER_SECRET", "").strip(),
+        "viewer_key": viewer_key,
+        "email_sent": email_sent,
     }
 
 
@@ -1352,3 +1363,118 @@ def provisioning_lookup_key(
         "paid_balance_linden": int(row.paid_balance_linden or 0),
         "viewer_key": os.getenv("INREALM_VIEWER_SECRET", "").strip(),
     }
+
+
+
+def _send_resend_payment_email(
+    *,
+    db: Session,
+    avatar_name: str,
+    amount_linden: int,
+    paid_balance_linden: int,
+    tx_id: str,
+    plan: str,
+    viewer_key: str,
+    explicit_email: str = "",
+) -> bool:
+    """Send bilingual payment confirmation & Viewer Key email via Resend if configured."""
+    import logging, os, urllib.request
+    from sqlalchemy import text as sa_text
+
+    log = logging.getLogger("inrealm.email")
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    from_email = os.getenv("RESEND_FROM_EMAIL", "").strip()
+    if not api_key or not from_email:
+        log.info("Resend not configured (RESEND_API_KEY / RESEND_FROM_EMAIL missing); skipping payment email")
+        return False
+
+    to_email = explicit_email.strip()
+    if not to_email:
+        # Look up email from imago_users if sharing the same Postgres database.
+        norm = _normalize_avatar_name(avatar_name)
+        dotted = norm.replace(" ", ".")
+        try:
+            res = db.execute(
+                sa_text(
+                    "SELECT email FROM imago_users "
+                    "WHERE lower(avatar_name) = :n OR lower(inrealm_username) = :d "
+                    "OR lower(display_name) = :n LIMIT 1"
+                ),
+                {"n": norm, "d": dotted},
+            ).first()
+            if res and res[0]:
+                to_email = str(res[0]).strip()
+        except Exception as exc:
+            log.info("Email lookup from imago_users skipped: %s", exc)
+
+    if not to_email or "@" not in to_email:
+        log.info("No email found for avatar=%s; skipping payment email", avatar_name)
+        return False
+
+    paid_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    is_showroom = plan.startswith("showroom_")
+    if is_showroom:
+        subject = "[InRealm Showroom] Payment Received — Creator Account Ready / 充值成功：展厅使用说明"
+        body_text = (
+            f"Hi {avatar_name},\n\n"
+            f"Thank you for your payment on the SL Showroom Creator Terminal!\n"
+            f"Amount Paid: L${amount_linden}\n"
+            f"Current Balance: L${paid_balance_linden}\n"
+            f"Transaction ID: {tx_id}\n"
+            f"Date: {paid_at}\n\n"
+            f"Start uploading: https://inrealm.cc/showroom/creator\n\n"
+            f"---\n\n"
+            f"你好，{avatar_name}：\n"
+            f"感谢你在 SL Showroom Creator 充值机完成充值！\n"
+            f"本次充值：L${amount_linden} | 当前余额：L${paid_balance_linden}\n"
+            f"打开 https://inrealm.cc/showroom/creator 登录上传作品（同一账号可直接登录 https://inrealm.cc）。\n"
+        )
+    else:
+        subject = "[InRealm] Payment Received — Your Viewer Key & Quick Start Guide / 充值成功：你的 Viewer Key 与使用说明"
+        body_text = (
+            f"Hi {avatar_name},\n\n"
+            f"Thank you for your payment on the InRealm Scene Terminal!\n"
+            f"Amount Paid: L${amount_linden}\n"
+            f"Current Balance: L${paid_balance_linden}\n"
+            f"Transaction ID: {tx_id}\n"
+            f"Date: {paid_at}\n\n"
+            f"--- Your Viewer Key ---\n{viewer_key}\n\n"
+            f"How to Use (One-Time Setup):\n"
+            f"1. Open InRealm SL Hybrid Viewer and log in with {avatar_name}.\n"
+            f"2. Open InRealm Controls -> Scene tab.\n"
+            f"3. Paste your Viewer Key into Key: and click Save.\n"
+            f"4. Click Refresh -> Rez Scene / Load Scene.\n"
+            f"5. Use 编辑器 (Ctrl+Shift+B) -> Whole Scene -> Save to Scene.\n\n"
+            f"Note: Expired Rez scenes pause live display and remain saved free for 14 days.\n\n"
+            f"---\n\n"
+            f"你好，{avatar_name}：\n"
+            f"感谢你在 InRealm 场景用户充值机完成充值！\n"
+            f"本次充值：L${amount_linden} | 当前余额：L${paid_balance_linden}\n\n"
+            f"你的专属 Viewer Key（请勿泄露）：\n{viewer_key}\n\n"
+            f"使用方法：打开 InRealm Controls -> Scene -> 粘贴到 Key: 点 Save -> Refresh -> Rez Scene。\n"
+            f"Rez 到期后线上展示暂停，已保存场景免费保留 14 天，也可选择低价长期保留。\n"
+        )
+
+    payload = json.dumps({
+        "from": from_email,
+        "to": [to_email],
+        "subject": subject,
+        "text": body_text,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "InRealm2-Cloud/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            log.info("Payment email sent to %s (status=%s)", to_email, resp.status)
+            return 200 <= resp.status < 300
+    except Exception as exc:
+        log.warning("Failed to send payment email to %s: %s", to_email, exc)
+        return False
