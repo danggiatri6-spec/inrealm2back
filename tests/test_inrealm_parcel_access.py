@@ -266,9 +266,6 @@ class TestParcelBuildAccess(unittest.TestCase):
             parcel_id="", region_name="Test Region",
             region_corner="<0, 0, 0>", enabled=True,
         )
-        acl_query = Mock()
-        acl_query.filter.return_value = acl_query
-        acl_query.one_or_none.return_value = None
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = RegionOwnerGrant(
@@ -276,17 +273,14 @@ class TestParcelBuildAccess(unittest.TestCase):
             region_corner="<0, 0, 0>", granted_by_owner_id="owner-console-1", enabled=True,
         )
         db = Mock()
-        db.query.side_effect = [acl_query, grant_query]
+        db.query.return_value = grant_query
         _require_scene_binding_build_access(db, binding, SLIdentity(STRANGER, "region-owner"))
 
         denied_db = Mock()
-        denied_acl_query = Mock()
-        denied_acl_query.filter.return_value = denied_acl_query
-        denied_acl_query.one_or_none.return_value = None
         denied_query = Mock()
         denied_query.filter.return_value = denied_query
         denied_query.one_or_none.return_value = None
-        denied_db.query.side_effect = [denied_acl_query, denied_query]
+        denied_db.query.return_value = denied_query
         with self.assertRaises(HTTPException) as caught:
             _require_scene_binding_build_access(denied_db, binding, SLIdentity(BUILDER, "builder"))
         self.assertEqual(caught.exception.status_code, 403)
