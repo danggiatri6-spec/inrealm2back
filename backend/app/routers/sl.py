@@ -230,6 +230,8 @@ def list_region_scenes(
                 rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
                 elevation_mode=b.elevation_mode or "parcel_ground",
                 fixed_altitude_m=b.fixed_altitude_m,
+                env_settings=(json.loads(rev.manifest_json).get("env_settings") or {}),
+                audio_stream_url=(json.loads(rev.manifest_json).get("audio_stream_url") or ""),
                 hide_outside_parcel=b.hide_outside_parcel,
                 manifest=json.loads(rev.manifest_json),
                 assets=assets,
