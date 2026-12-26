@@ -63,7 +63,7 @@ CLOSE_HEARTBEAT_TIMEOUT = 1001
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30", "portrait480p24", "portrait720p30"})
 PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "set_mode_result", "set_viewport_result", "control_event"})
 WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
-MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
+MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat"})
 MOBILE_CHAT_COMMANDS = frozenset({"send_chat"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
 MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
@@ -764,7 +764,7 @@ class SignalingHub:
             valid = (
                 isinstance(width, int) and not isinstance(width, bool)
                 and isinstance(height, int) and not isinstance(height, bool)
-                and 320 <= width <= 1920 and 320 <= height <= 1920
+                and 320 <= width <= 1920 and 180 <= height <= 1920
                 and width % 2 == 0 and height % 2 == 0
                 and isinstance(applied, bool)
                 and isinstance(native_viewer_queued, bool)
@@ -850,8 +850,8 @@ class SignalingHub:
             if not isinstance(target_id, str) or (target_id != "" and not _SAFE_ID_RE.match(target_id)):
                 raise SignalingError("invalid_control", "chat target_id invalid")
             clean = {"channel": channel, "target_id": target_id, "text": text}
-        else:  # toggle_inrealm
-            clean = {"enabled": flag("enabled")}
+        else:
+            raise SignalingError("control_type_denied", "Unsupported mobile control command")
 
         seq = payload.get("seq")
         if seq is not None and (isinstance(seq, bool) or not isinstance(seq, int) or not (0 <= seq <= 2**31 - 1)):
@@ -885,7 +885,7 @@ class SignalingHub:
             valid = (
                 isinstance(width, int) and not isinstance(width, bool)
                 and isinstance(height, int) and not isinstance(height, bool)
-                and 160 <= width <= 3840 and 120 <= height <= 2160
+                and 320 <= width <= 1920 and 180 <= height <= 1920
                 and width % 2 == 0 and height % 2 == 0
             )
             if not valid:
