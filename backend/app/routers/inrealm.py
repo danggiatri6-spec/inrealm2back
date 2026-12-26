@@ -63,11 +63,18 @@ def _normalize_region_corner(value: str) -> tuple[float, float, float] | str:
         return raw.casefold()
 
 
-def _active_region_binding_candidates_for_parcel(db: Session, parcel_uuid: str) -> list[RegionBinding]:
-    return db.query(RegionBinding).filter(
+def _active_region_binding_candidates_for_parcel(
+    db: Session,
+    parcel_uuid: str,
+    region_name: str = "",
+) -> list[RegionBinding]:
+    query = db.query(RegionBinding).filter(
         RegionBinding.parcel_id.in_([parcel_uuid, ""]),
         RegionBinding.enabled.is_(True),
-    ).all()
+    )
+    if region_name.strip():
+        query = query.filter(RegionBinding.region_name.ilike(region_name.strip()))
+    return query.all()
 
 
 def _select_region_binding_for_context(
@@ -102,7 +109,7 @@ def _active_region_binding_for_parcel_context(
     region_corner: str,
 ) -> RegionBinding | None:
     return _select_region_binding_for_context(
-        _active_region_binding_candidates_for_parcel(db, parcel_uuid),
+        _active_region_binding_candidates_for_parcel(db, parcel_uuid, region_name),
         region_name,
         region_corner,
     )
@@ -262,7 +269,7 @@ def _require_parcel_context_build_access(
     corner = (region_corner or "").strip()
     if not name or not corner:
         raise HTTPException(status_code=403, detail="Full Mode requires the current Viewer region name and corner")
-    candidates = _active_region_binding_candidates_for_parcel(db, parcel_uuid)
+    candidates = _active_region_binding_candidates_for_parcel(db, parcel_uuid, name)
     binding = _select_region_binding_for_context(candidates, name, corner)
     if binding is not None:
         _require_scene_binding_build_access(db, binding, identity)
@@ -280,10 +287,10 @@ def _require_parcel_context_build_access(
 @router.get("/parcels/{parcel_uuid}/build-permission")
 def get_parcel_build_permission(
     parcel_uuid: str,
+    region_name: str = Query(min_length=1, max_length=128),
+    region_corner: str = Query(min_length=1, max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
-    region_name: str = Query(default="", max_length=128),
-    region_corner: str = Query(default="", max_length=128),
 ) -> dict[str, Any]:
     """Return the authenticated avatar's build permission for an InRealm parcel.
 
@@ -296,21 +303,11 @@ def get_parcel_build_permission(
         InRealmParcelAccess.parcel_uuid == parcel,
     ).one_or_none()
     active_bindings = _active_parcel_bindings(db, parcel)
-    binding = _unambiguous_parcel_binding(active_bindings)
-    binding_context_mismatch = False
-    if binding is not None and region_name.strip():
-        if binding.region_name.strip().casefold() != region_name.strip().casefold():
-            binding = None
-            binding_context_mismatch = True
-        elif region_corner.strip() and (binding.region_corner or "").strip() and _normalize_region_corner(binding.region_corner) != _normalize_region_corner(region_corner):
-            binding = None
-            binding_context_mismatch = True
-    if binding is None:
-        # Region-wide bindings may intentionally omit parcel_id. Resolve them
-        # only against the exact Viewer region/corner, never by region name alone.
-        binding = _active_region_binding_for_parcel_context(db, parcel, region_name, region_corner)
-        if binding is None and active_bindings and region_name.strip():
-            binding_context_mismatch = True
+    region_candidates = _active_region_binding_candidates_for_parcel(db, parcel, region_name)
+    binding = _select_region_binding_for_context(region_candidates, region_name, region_corner)
+    # Any active candidate for this parcel/region that does not match the
+    # exact corner is stale or ambiguous and must not fall back to parcel ACL.
+    binding_context_mismatch = bool((region_candidates or active_bindings) and binding is None)
     region_owner = _has_region_owner_grant(db, identity, binding)
     # A region-wide binding (empty parcel_id) is not controlled by an ACL for
     # one parcel inside that region. Only the exact region-owner grant can
