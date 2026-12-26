@@ -41,7 +41,7 @@ class MobileStreamModeRelayTests(unittest.TestCase):
         self.assertEqual(
             SignalingHub._publisher_out(
                 "set_viewport_result",
-                {"width": 720, "height": 1280, "applied": True},
+                {"width": 720, "height": 1280, "applied": True, "native_viewer_applied": True},
             ),
             {"width": 720, "height": 1280, "applied": True},
         )
