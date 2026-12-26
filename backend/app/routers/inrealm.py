@@ -244,6 +244,11 @@ def get_parcel_build_permission(
     ).one_or_none()
     active_bindings = _active_parcel_bindings(db, parcel)
     binding = _unambiguous_parcel_binding(active_bindings)
+    if binding is not None and region_name.strip():
+        if binding.region_name.strip().casefold() != region_name.strip().casefold():
+            binding = None
+        elif region_corner.strip() and (binding.region_corner or "").strip() and _normalize_region_corner(binding.region_corner) != _normalize_region_corner(region_corner):
+            binding = None
     if binding is None:
         # Region-wide bindings may intentionally omit parcel_id. Resolve them
         # only against the exact Viewer region/corner, never by region name alone.
