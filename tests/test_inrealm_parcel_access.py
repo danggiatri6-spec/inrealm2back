@@ -151,7 +151,7 @@ class TestParcelBuildAccess(unittest.TestCase):
             id=1, gateway_id="gateway-1", scene_id="scene-1",
             parcel_id=PARCEL, region_name="Test Region",
             region_corner="<0, 0, 0>", enabled=True,
-        )]]
+        )]
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = RegionOwnerGrant(
