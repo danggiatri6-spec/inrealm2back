@@ -211,7 +211,8 @@ def issue_view_ticket(
         .execution_options(synchronize_session=False)
     )
     raw_ticket = new_opaque_id("svt_", 24)
-    expires_at = min(now + timedelta(seconds=STREAM_TICKET_TTL), _aware(session.expires_at))
+    # Keep the watch ticket valid for the full lifetime of the active Sidecar session.
+    expires_at = _aware(session.expires_at)
     db.add(
         StreamViewTicket(
             id=new_opaque_id("tkt_", 12),
@@ -245,28 +246,26 @@ def redeem_view_ticket(ticket: str, db: Session = Depends(get_db)) -> StreamRede
     session = db.get(StreamSession, row.session_id)
     if session is None:
         raise generic_error
-    if row.redeemed_at is not None or row.revoked or _aware(row.expires_at) <= now:
+    if row.revoked or _aware(row.expires_at) <= now:
         raise generic_error
     if session.viewers_revoked_at is not None and _aware(row.created_at) <= _aware(session.viewers_revoked_at):
         raise generic_error
     if _effective_status(session, now) == "ended":
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="Stream session has ended")
 
-    # Atomic single-use claim: only one concurrent redeem can flip redeemed_at.
-    claimed = db.execute(
-        update(StreamViewTicket)
-        .where(
-            StreamViewTicket.id == row.id,
-            StreamViewTicket.redeemed_at.is_(None),
-            StreamViewTicket.revoked.is_(False),
-            StreamViewTicket.expires_at > now,
+    # Reusable while the Sidecar session remains live and unrevoked.
+    # Record the first redemption timestamp without invalidating refreshes or phone switches.
+    if row.redeemed_at is None:
+        db.execute(
+            update(StreamViewTicket)
+            .where(
+                StreamViewTicket.id == row.id,
+                StreamViewTicket.redeemed_at.is_(None),
+                StreamViewTicket.revoked.is_(False),
+            )
+            .values(redeemed_at=now)
+            .execution_options(synchronize_session=False)
         )
-        .values(redeemed_at=now)
-        .execution_options(synchronize_session=False)
-    )
-    if claimed.rowcount != 1:
-        db.rollback()
-        raise generic_error
 
     raw_credential = new_opaque_id("svc_", 24)
     credential_id = new_opaque_id("view_", 12)
