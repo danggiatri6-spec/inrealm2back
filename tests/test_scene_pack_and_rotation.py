@@ -50,11 +50,11 @@ class ScenePackAndGatewayRotationTests(unittest.TestCase):
         self.client = TestClient(app)
         self.client.__enter__()
 
-        provisioning_key = "pack-test-provisioning-" + "x" * 32
-        with patch("backend.app.routers.owners.PROVISIONING_KEY", provisioning_key):
+        self.provisioning_key = "pack-test-provisioning-" + "x" * 32
+        with patch("backend.app.routers.owners.PROVISIONING_KEY", self.provisioning_key):
             issued = self.client.post(
                 "/api/v1/admin/owners",
-                headers={"X-InRealm-Provisioning-Key": provisioning_key},
+                headers={"X-InRealm-Provisioning-Key": self.provisioning_key},
                 json={"owner_id": "owner-pack", "label": "pack-tests"},
             )
         self.owner_headers = {"X-API-Key": issued.json()["api_key"]}
@@ -145,11 +145,19 @@ class ScenePackAndGatewayRotationTests(unittest.TestCase):
                 }
             },
         )
-        self.client.patch(
-            f"/api/v1/scenes/{scene['id']}",
+        submitted = self.client.post(
+            f"/api/v1/scenes/{scene['id']}/submit-review",
             headers=self.owner_headers,
-            json={"status": "published"},
         )
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.json()["status"], "pending_review")
+        with patch("backend.app.routers.owners.PROVISIONING_KEY", self.provisioning_key):
+            approved = self.client.post(
+                f"/api/v1/scenes/admin/{scene['id']}/approve",
+                headers={"X-InRealm-Provisioning-Key": self.provisioning_key},
+            )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(approved.json()["status"], "published")
 
         binding = self.client.post(
             "/api/v1/bindings",
