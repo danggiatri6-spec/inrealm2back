@@ -61,7 +61,7 @@ CLOSE_PUBLISHER_REPLACED = 4000
 CLOSE_HEARTBEAT_TIMEOUT = 1001
 
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
-PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "control_event"})
+PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "set_mode_result", "set_viewport_result", "control_event"})
 WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
 MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
 MOBILE_CHAT_COMMANDS = frozenset({"send_chat"})
@@ -750,6 +750,26 @@ class SignalingHub:
             return {"candidate": payload.get("candidate")}
         if message_type == "bye":
             return {}
+        if message_type == "set_mode_result":
+            mode = payload.get("mode")
+            applied = payload.get("applied")
+            if not isinstance(mode, str) or mode not in {"video", "voice_only", "text_only"} or not isinstance(applied, bool):
+                raise SignalingError("invalid_stream_mode", "set_mode_result requires a supported mode and boolean applied")
+            return {"mode": mode, "applied": applied}
+        if message_type == "set_viewport_result":
+            width = payload.get("width")
+            height = payload.get("height")
+            applied = payload.get("applied")
+            valid = (
+                isinstance(width, int) and not isinstance(width, bool)
+                and isinstance(height, int) and not isinstance(height, bool)
+                and 320 <= width <= 1920 and 320 <= height <= 1920
+                and width % 2 == 0 and height % 2 == 0
+                and isinstance(applied, bool)
+            )
+            if not valid:
+                raise SignalingError("invalid_viewport", "set_viewport_result requires even bounded dimensions and boolean applied")
+            return {"width": width, "height": height, "applied": applied}
         if message_type == "control_event":
             event_type = payload.get("event_type")
             data = payload.get("data")
