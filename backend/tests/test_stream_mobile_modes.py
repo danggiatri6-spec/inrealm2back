@@ -73,8 +73,12 @@ class MobileStreamModeRelayTests(unittest.TestCase):
 
     def test_viewport_requires_even_bounded_dimensions(self) -> None:
         self.assertEqual(
-            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 720, "height": 180}),
-            {"from": "watcher-1", "width": 720, "height": 180},
+            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 720, "height": 1280}),
+            {"from": "watcher-1", "width": 720, "height": 1280},
+        )
+        self.assertEqual(
+            SignalingHub._watcher_out("set_viewport", "watcher-1", {"width": 320, "height": 180}),
+            {"from": "watcher-1", "width": 320, "height": 180},
         )
         for payload in (
             {"width": 721, "height": 1280},
