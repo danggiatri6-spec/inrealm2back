@@ -74,8 +74,25 @@ _DEFAULT_STUN_SERVERS: list[dict[str, Any]] = [
 ]
 
 
+_CLOUDFLARE_TURN_URL = "https://inrealm-turn.danggiatri6.workers.dev/ice"
+
+
 def _effective_ice_servers() -> list[dict]:
-    return list(STREAM_ICE_SERVERS) if STREAM_ICE_SERVERS else [dict(s) for s in _DEFAULT_STUN_SERVERS]
+    if STREAM_ICE_SERVERS:
+        return list(STREAM_ICE_SERVERS)
+    try:
+        import json
+        import urllib.request
+        req = urllib.request.Request(_CLOUDFLARE_TURN_URL, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            if resp.status in (200, 201):
+                data = json.loads(resp.read().decode("utf-8"))
+                servers = data.get("iceServers")
+                if isinstance(servers, list) and servers:
+                    return servers
+    except Exception:
+        pass
+    return [dict(s) for s in _DEFAULT_STUN_SERVERS]
 
 
 def _build_view_ice_servers(
