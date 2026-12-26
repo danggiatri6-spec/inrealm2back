@@ -132,6 +132,16 @@ def _has_region_owner_grant(
     return grant is not None
 
 
+def _parcel_builder_avatar_uuids(access: InRealmParcelAccess) -> set[str]:
+    try:
+        values = json.loads(access.builder_avatar_uuids_json or "[]")
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(values, list):
+        return set()
+    return {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
+
+
 def _require_parcel_build_access(
     db: Session,
     parcel_uuid: str,
@@ -143,8 +153,9 @@ def _require_parcel_build_access(
         InRealmParcelAccess.enabled.is_(True),
     ).one_or_none()
     if access is not None:
-        builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
-        if identity.avatar_uuid == access.parcel_owner_avatar_uuid or identity.avatar_uuid in builders:
+        builders = _parcel_builder_avatar_uuids(access)
+        owner_uuid = (access.parcel_owner_avatar_uuid or "").strip().casefold()
+        if identity.avatar_uuid.casefold() == owner_uuid or identity.avatar_uuid.casefold() in builders:
             return access
 
     # Region Owner authority is scoped to a live RegionBinding and its exact
@@ -258,8 +269,10 @@ def get_parcel_build_permission(
     # one parcel inside that region. Only the exact region-owner grant can
     # authorize Full Mode against that shared deployment.
     region_wide_binding = binding is not None and not (binding.parcel_id or "").strip()
-    parcel_owner = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
-    builder = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
+    builders = _parcel_builder_avatar_uuids(access) if access is not None else set()
+    owner_uuid = (access.parcel_owner_avatar_uuid or "").strip().casefold() if access is not None else ""
+    parcel_owner = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid.casefold() == owner_uuid)
+    builder = bool(not region_wide_binding and access and access.enabled and identity.avatar_uuid.casefold() in builders)
     can_build = bool(region_owner or parcel_owner or builder)
     # Ambiguous or region-wide active bindings are still managed; they must
     # never silently open Full Mode when no parcel ACL row exists.
