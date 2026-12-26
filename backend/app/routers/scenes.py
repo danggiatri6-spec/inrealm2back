@@ -797,7 +797,7 @@ def create_revision(
             .values(
                 current_revision=next_rev,
                 updated_at=now,
-                status="pending_review" if scene.status == "published" else scene.status,
+                status="pending_review",
             )
             .execution_options(synchronize_session=False)
         )
@@ -955,7 +955,7 @@ def restore_revision(
             .values(
                 current_revision=next_rev,
                 updated_at=now,
-                status="pending_review" if scene.status == "published" else scene.status,
+                status="pending_review",
             )
             .execution_options(synchronize_session=False)
         )
@@ -1249,7 +1249,7 @@ async def upload_glb_and_create_revision(
                 .values(
                     current_revision=next_rev,
                     updated_at=now,
-                    status="pending_review" if scene.status == "published" else scene.status,
+                    status="pending_review",
                 )
                 .execution_options(synchronize_session=False)
             )
@@ -1420,7 +1420,7 @@ async def upload_terrain_and_water_revision(
                 .values(
                     current_revision=next_rev,
                     updated_at=now,
-                    status="pending_review" if scene.status == "published" else scene.status,
+                    status="pending_review",
                 )
                 .execution_options(synchronize_session=False)
             )
