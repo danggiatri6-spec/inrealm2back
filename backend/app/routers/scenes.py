@@ -16,6 +16,7 @@ from ..database import get_db
 from ..models import Asset, RevisionAsset, Scene, SceneAvatarGrant, SceneRevision
 from ..schemas import AssetIntegrityAuditIn, AssetIntegrityAuditOut, AssetIntegrityAuditItem, AssetRepairOut, RevisionCompareOut, RevisionCreate, RevisionOut, SceneAssetInventoryOut, SceneAssetOut, SceneCreate, SceneOut, SceneUpdate
 from ..security import new_opaque_id, require_owner
+from .owners import require_provisioning_key
 from .. import storage
 from ..services.asset_quota import register_asset
 from ..services.digest_lock import digest_lock, digest_locks
@@ -104,6 +105,58 @@ def get_scene(
     return _scene_out(scene)
 
 
+@router.post("/{scene_id}/submit-review", response_model=SceneOut)
+def submit_scene_for_review(
+    scene_id: str,
+    owner_id: Annotated[str, Depends(require_owner)],
+    db: Session = Depends(get_db),
+) -> SceneOut:
+    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    if scene.current_revision < 1:
+        raise HTTPException(status_code=409, detail="A scene revision is required before review submission")
+    if scene.status == "published":
+        raise HTTPException(status_code=409, detail="Create a new revision before requesting another review")
+    scene.status = "pending_review"
+    scene.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(scene)
+    return _scene_out(scene)
+
+
+@router.get("/admin/pending-review", response_model=list[SceneOut])
+def list_scenes_pending_review(
+    admin_key: Annotated[str, Depends(require_provisioning_key)],
+    db: Session = Depends(get_db),
+) -> list[SceneOut]:
+    rows = (
+        db.query(Scene)
+        .filter(Scene.status == "pending_review")
+        .order_by(Scene.updated_at.asc())
+        .all()
+    )
+    return [_scene_out(scene) for scene in rows]
+
+
+@router.post("/admin/{scene_id}/approve", response_model=SceneOut)
+def approve_scene_review(
+    scene_id: str,
+    admin_key: Annotated[str, Depends(require_provisioning_key)],
+    db: Session = Depends(get_db),
+) -> SceneOut:
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    if scene.status != "pending_review" or scene.current_revision < 1:
+        raise HTTPException(status_code=409, detail="Only a scene pending review with a revision can be approved")
+    scene.status = "published"
+    scene.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(scene)
+    return _scene_out(scene)
+
+
 @router.patch("/{scene_id}", response_model=SceneOut)
 def update_scene(
     scene_id: str,
@@ -120,8 +173,6 @@ def update_scene(
         scene.description = body.description
     if body.visibility is not None:
         scene.visibility = body.visibility
-    if body.status is not None:
-        scene.status = body.status
     scene.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(scene)
@@ -743,7 +794,11 @@ def create_revision(
                 Scene.owner_id == owner_id,
                 Scene.current_revision == previous_rev,
             )
-            .values(current_revision=next_rev, updated_at=now)
+            .values(
+                current_revision=next_rev,
+                updated_at=now,
+                status="pending_review" if scene.status == "published" else scene.status,
+            )
             .execution_options(synchronize_session=False)
         )
         if claimed.rowcount != 1:
@@ -897,7 +952,11 @@ def restore_revision(
                 Scene.owner_id == owner_id,
                 Scene.current_revision == previous_rev,
             )
-            .values(current_revision=next_rev, updated_at=now)
+            .values(
+                current_revision=next_rev,
+                updated_at=now,
+                status="pending_review" if scene.status == "published" else scene.status,
+            )
             .execution_options(synchronize_session=False)
         )
         if claimed.rowcount != 1:
@@ -1187,7 +1246,11 @@ async def upload_glb_and_create_revision(
                     Scene.owner_id == owner_id,
                     Scene.current_revision == previous_rev,
                 )
-                .values(current_revision=next_rev, updated_at=now)
+                .values(
+                    current_revision=next_rev,
+                    updated_at=now,
+                    status="pending_review" if scene.status == "published" else scene.status,
+                )
                 .execution_options(synchronize_session=False)
             )
             if claimed.rowcount != 1:
@@ -1354,7 +1417,11 @@ async def upload_terrain_and_water_revision(
                     Scene.owner_id == owner_id,
                     Scene.current_revision == previous_rev,
                 )
-                .values(current_revision=next_rev, updated_at=now)
+                .values(
+                    current_revision=next_rev,
+                    updated_at=now,
+                    status="pending_review" if scene.status == "published" else scene.status,
+                )
                 .execution_options(synchronize_session=False)
             )
             if claimed.rowcount != 1:
