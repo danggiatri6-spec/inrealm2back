@@ -91,6 +91,22 @@ def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIden
     raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
 
 
+def _require_scene_binding_build_access(
+    db: Session,
+    binding: RegionBinding | None,
+    identity: SLIdentity,
+) -> None:
+    """Require Full Mode authority for any shared scene placement/environment write."""
+    if binding is None:
+        raise HTTPException(status_code=403, detail="Full Mode requires an active InRealm parcel or region binding")
+    parcel_uuid = (binding.parcel_id or "").strip()
+    if parcel_uuid:
+        _require_parcel_build_access(db, _parcel_uuid(parcel_uuid), identity)
+        return
+    if not _has_region_owner_grant(db, identity, binding):
+        raise HTTPException(status_code=403, detail="Avatar does not have Full Mode permission for this region")
+
+
 @router.get("/parcels/{parcel_uuid}/build-permission")
 def get_parcel_build_permission(
     parcel_uuid: str,
@@ -1109,6 +1125,9 @@ def save_scene_placement_and_env(
         binding = base_q.filter(RegionBinding.region_name.ilike(body.region_name.strip())).order_by(RegionBinding.id.desc()).first()
     if binding is None:
         binding = base_q.order_by(RegionBinding.id.desc()).first()
+    # Scene-use/rez eligibility is not Full Mode. Shared placement and
+    # environment writes require the current binding's parcel/region build ACL.
+    _require_scene_binding_build_access(db, binding, identity)
     if binding is not None:
         if body.anchor_x is not None:
             binding.anchor_x = body.anchor_x
