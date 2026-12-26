@@ -5,6 +5,7 @@ import unittest
 from app.services.stream_signaling import (
     MOBILE_CHAT_COMMANDS,
     MOBILE_CONTROL_EVENTS,
+    PUBLISHER_RELAY_TYPES,
     SignalingError,
     SignalingHub,
     WATCHER_RELAY_TYPES,
@@ -31,9 +32,8 @@ class MobileStreamModeRelayTests(unittest.TestCase):
                 )
 
     def test_mode_and_viewport_results_are_relayable(self) -> None:
-        self.assertIn("set_mode_result", __import__(
-            "app.services.stream_signaling", fromlist=["PUBLISHER_RELAY_TYPES"]
-        ).PUBLISHER_RELAY_TYPES)
+        self.assertIn("set_mode_result", PUBLISHER_RELAY_TYPES)
+        self.assertIn("set_viewport_result", PUBLISHER_RELAY_TYPES)
         self.assertEqual(
             SignalingHub._publisher_out("set_mode_result", {"mode": "text_only", "applied": True}),
             {"mode": "text_only", "applied": True},
