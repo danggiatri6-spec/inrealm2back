@@ -1267,7 +1267,9 @@ def rez_scene_for_avatar(
 
     gw_id = _avatar_gateway_id(db, identity)
 
-    # Atomically disable any previous active binding for this scene on a different region/parcel.
+    # Atomically disable any previous active binding for this scene elsewhere,
+    # AND disable any OTHER scene's active binding on the same region/parcel (or wildcard)
+    # so the scene you just rezzed is the active one when you leave and return.
     existing_rows = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id).all()
     unbound: list[dict[str, Any]] = []
     target_row: RegionBinding | None = None
@@ -1279,6 +1281,26 @@ def rez_scene_for_avatar(
         if same_target:
             target_row = row
         elif row.enabled:
+            row.enabled = False
+            unbound.append({
+                "id": row.id,
+                "region_name": row.region_name,
+                "parcel_id": row.parcel_id,
+            })
+
+    other_active = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.scene_id != scene.id, RegionBinding.enabled.is_(True))
+        .all()
+    )
+    for row in other_active:
+        row_region = (row.region_name or "").strip().lower()
+        row_parcel = (row.parcel_id or "").strip().lower()
+        same_slot = (
+            (row_region == target_region.lower() or row_region == "")
+            and (row_parcel == target_parcel.lower() or row_parcel == "")
+        )
+        if same_slot:
             row.enabled = False
             unbound.append({
                 "id": row.id,
