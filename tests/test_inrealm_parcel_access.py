@@ -256,8 +256,16 @@ class TestParcelBuildAccess(unittest.TestCase):
             region_corner="<0, 0, 0>", enabled=True,
         )
         _require_scene_binding_build_access(self._db(self._access()), binding, SLIdentity(BUILDER, "builder"))
+        denied_db = Mock()
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = self._access()
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        denied_db.query.side_effect = [acl_query, grant_query]
         with self.assertRaises(HTTPException) as caught:
-            _require_scene_binding_build_access(self._db(self._access()), binding, SLIdentity(STRANGER, "player"))
+            _require_scene_binding_build_access(denied_db, binding, SLIdentity(STRANGER, "player"))
         self.assertEqual(caught.exception.status_code, 403)
 
     def test_scene_environment_write_requires_region_owner_for_region_binding(self):
