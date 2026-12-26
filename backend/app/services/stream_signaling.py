@@ -67,7 +67,7 @@ MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_actio
 MOBILE_CHAT_COMMANDS = frozenset({"send_chat"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
 MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
-MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack"})
+MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack", "media_capabilities"})
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _CHAT_CHANNEL_RE = re.compile(r"^-?\d{1,9}$")
 CANDIDATE_KEYS = frozenset({"candidate", "sdpMid", "sdpMLineIndex", "usernameFragment"})
