@@ -1165,7 +1165,10 @@ class SceneUserTopupRequest(BaseModel):
     amount_linden: int = Field(gt=0, le=10000000)
 
 
-def _scene_user_to_dict(r: InRealmSceneAllowedAvatar) -> dict[str, Any]:
+def _scene_user_to_dict(
+    r: InRealmSceneAllowedAvatar,
+    active_bindings: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     price = max(0, int(r.price_linden_per_week_scene or 0))
     scenes = max(1, int(r.max_concurrent_scenes or 1))
     weekly_cost = price * scenes
@@ -1177,6 +1180,8 @@ def _scene_user_to_dict(r: InRealmSceneAllowedAvatar) -> dict[str, Any]:
         status_label = "low_balance"
     else:
         status_label = "active"
+    bindings = active_bindings or []
+    bound_parcel_count = len({((b["region_name"] or "").lower(), (b["parcel_id"] or "").lower()) for b in bindings})
     return {
         "avatar_name": r.avatar_name,
         "label": r.label or "",
@@ -1190,6 +1195,8 @@ def _scene_user_to_dict(r: InRealmSceneAllowedAvatar) -> dict[str, Any]:
         "next_bill_at": next_bill.isoformat() if next_bill else None,
         "billing_status": status_label,
         "created_at": r.created_at.isoformat() if r.created_at else None,
+        "active_bindings": bindings,
+        "bound_parcel_count": bound_parcel_count,
     }
 
 
@@ -1224,11 +1231,72 @@ def owner_list_scene_users(
         .order_by(InRealmSceneAllowedAvatar.avatar_name.asc())
         .all()
     )
+    gw_rows = (
+        db.query(GatewayCredential)
+        .filter(
+            GatewayCredential.owner_id.like("avatar:%"),
+            GatewayCredential.revoked.is_(False),
+        )
+        .all()
+    )
+    gw_ids_by_avatar: dict[str, set[str]] = {}
+    gw_id_by_uuid: dict[str, str] = {}
+    for gw in gw_rows:
+        owner_key = (gw.owner_id or "").strip().lower()
+        if owner_key.startswith("avatar:"):
+            gw_id_by_uuid[owner_key] = gw.id
+        raw_label = (gw.label or "").strip()
+        if raw_label.lower().startswith("avatar:"):
+            raw_label = raw_label[len("avatar:"):].strip()
+        norm_label = _normalize_avatar_name(raw_label)
+        if norm_label:
+            gw_ids_by_avatar.setdefault(norm_label, set()).add(gw.id)
+
+    enabled_bindings = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.enabled.is_(True))
+        .order_by(RegionBinding.id.desc())
+        .all()
+    )
+    scene_ids = {b.scene_id for b in enabled_bindings if b.scene_id}
+    scene_titles: dict[str, str] = {}
+    if scene_ids:
+        for s_id, s_title in db.query(Scene.id, Scene.title).filter(Scene.id.in_(scene_ids)).all():
+            scene_titles[s_id] = s_title or s_id
+
+    bindings_by_gw: dict[str, list[dict[str, Any]]] = {}
+    for b in enabled_bindings:
+        item = {
+            "binding_id": b.id,
+            "scene_id": b.scene_id,
+            "scene_title": scene_titles.get(b.scene_id, b.scene_id),
+            "region_name": (b.region_name or "").strip(),
+            "parcel_id": (b.parcel_id or "").strip(),
+            "anchor_x": round(float(b.anchor_x or 0.0), 1),
+            "anchor_y": round(float(b.anchor_y or 0.0), 1),
+            "anchor_z": round(float(b.fixed_altitude_m if b.fixed_altitude_m is not None else (b.anchor_z or 0.0)), 1),
+        }
+        bindings_by_gw.setdefault(b.gateway_id, []).append(item)
+
+    users_out = []
+    for r in rows:
+        gw_ids = set(gw_ids_by_avatar.get(_normalize_avatar_name(r.avatar_name), set()))
+        lbl_lower = (r.label or "").strip().lower()
+        for owner_key, gid in gw_id_by_uuid.items():
+            raw_uuid = owner_key[len("avatar:"):]
+            if raw_uuid and raw_uuid in lbl_lower:
+                gw_ids.add(gid)
+        user_bindings: list[dict[str, Any]] = []
+        for gid in gw_ids:
+            user_bindings.extend(bindings_by_gw.get(gid, []))
+        user_bindings.sort(key=lambda x: x["binding_id"], reverse=True)
+        users_out.append(_scene_user_to_dict(r, active_bindings=user_bindings))
+
     env_raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
     env_avatars = sorted({_normalize_avatar_name(item) for item in env_raw.split(",") if _normalize_avatar_name(item)})
     return {
         "owner_id": owner_id,
-        "users": [_scene_user_to_dict(r) for r in rows],
+        "users": users_out,
         "env_users": env_avatars,
     }
 
