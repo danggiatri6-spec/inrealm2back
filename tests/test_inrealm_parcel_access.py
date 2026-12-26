@@ -369,12 +369,18 @@ class TestParcelBuildAccess(unittest.TestCase):
             parcel_id=PARCEL, region_name="Test Region",
             region_corner="<256, 0, 0>", enabled=True,
         )]
-        grant_query = Mock()
-        grant_query.filter.return_value = grant_query
-        grant_query.one_or_none.return_value = None
-        db.query.side_effect = [access_query, binding_query, grant_query]
+        region_query = Mock()
+        region_query.filter.return_value = region_query
+        region_query.all.return_value = [RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1", parcel_id=PARCEL,
+            region_name="Test Region", region_corner="<256, 0, 0>", enabled=True,
+        )]
+        db.query.side_effect = [access_query, binding_query, region_query]
 
-        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "player"), db)
+        result = get_parcel_build_permission(
+            PARCEL, SLIdentity(STRANGER, "player"), db,
+            region_name="Test Region", region_corner="<0, 0, 0>",
+        )
         self.assertFalse(result["canBuild"])
         self.assertEqual(result["role"], "player")
 
