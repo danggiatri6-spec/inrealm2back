@@ -212,6 +212,12 @@ class CloudApiEndToEndTests(unittest.TestCase):
         )
         self.assertEqual(owner_publish_attempt.status_code, 422, owner_publish_attempt.text)
         with patch("backend.app.routers.owners.PROVISIONING_KEY", provisioning_key):
+            review_queue = self.client.get(
+                "/api/v1/scenes/admin/pending-review",
+                headers={"X-InRealm-Provisioning-Key": provisioning_key},
+            )
+            self.assertEqual(review_queue.status_code, 200, review_queue.text)
+            self.assertIn(scene_id, [row["id"] for row in review_queue.json()])
             approved = self.client.post(
                 f"/api/v1/scenes/admin/{scene_id}/approve",
                 headers={"X-InRealm-Provisioning-Key": provisioning_key},
