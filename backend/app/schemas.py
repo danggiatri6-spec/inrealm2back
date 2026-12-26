@@ -235,6 +235,11 @@ class RegionSceneLayerOut(BaseModel):
     revision_number: int
     parcel_id: str
     anchor_position: list[float]
+    placement_mode: str = "parcel_center"
+    offset: list[float] = [0.0, 0.0, 0.0]
+    rotation_yaw_deg: float = 0.0
+    elevation_mode: str = "parcel_ground"
+    fixed_altitude_m: float | None = None
     hide_outside_parcel: bool
     manifest: dict[str, Any]
     assets: list[AssetGrantOut]
