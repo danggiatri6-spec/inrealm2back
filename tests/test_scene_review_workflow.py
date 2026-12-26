@@ -83,12 +83,12 @@ class SceneReviewWorkflowTests(unittest.TestCase):
                     ))
                     db.commit()
 
-                    queue = list_scenes_pending_review(admin_key="test-admin", db=db)
+                    queue = list_scenes_pending_review(None, db=db)
                     self.assertEqual([scene.id for scene in queue], ["scene-pending"])
 
                     approved = approve_scene_review(
                         "scene-pending",
-                        admin_key="test-admin",
+                        _=None,
                         db=db,
                     )
                     self.assertEqual(approved.status, "published")
@@ -96,7 +96,7 @@ class SceneReviewWorkflowTests(unittest.TestCase):
                     with self.assertRaises(HTTPException) as caught:
                         approve_scene_review(
                             "scene-draft",
-                            admin_key="test-admin",
+                            _=None,
                             db=db,
                         )
                     self.assertEqual(caught.exception.status_code, 409)
