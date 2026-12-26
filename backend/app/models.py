@@ -45,7 +45,7 @@ class Scene(Base):
     title: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="")
     visibility: Mapped[str] = mapped_column(String(32), default="private")  # private|unlisted|public
-    status: Mapped[str] = mapped_column(String(32), default="draft")  # draft|published
+    status: Mapped[str] = mapped_column(String(32), default="draft")  # draft|pending_review|published
     current_revision: Mapped[int] = mapped_column(Integer, default=0)
     source_scene_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

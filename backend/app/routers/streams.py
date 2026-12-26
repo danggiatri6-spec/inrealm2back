@@ -8,7 +8,9 @@ import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
+import re
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from pydantic import BaseModel, Field
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
@@ -211,7 +213,8 @@ def issue_view_ticket(
         .execution_options(synchronize_session=False)
     )
     raw_ticket = new_opaque_id("svt_", 24)
-    expires_at = min(now + timedelta(seconds=STREAM_TICKET_TTL), _aware(session.expires_at))
+    # Keep the watch ticket valid for the full lifetime of the active Sidecar session.
+    expires_at = _aware(session.expires_at)
     db.add(
         StreamViewTicket(
             id=new_opaque_id("tkt_", 12),
@@ -226,6 +229,77 @@ def issue_view_ticket(
         ticket=raw_ticket,
         expires_at=expires_at,
         watch_url=f"{PUBLIC_VIEWER_BASE_URL}/watch/#t={raw_ticket}",
+    )
+
+
+_ROOM_CODE_RE = re.compile(r"^svr_[A-Za-z0-9_-]{16,128}$")
+
+
+class StreamRoomBindIn(BaseModel):
+    room_code: str = Field(min_length=20, max_length=132)
+
+
+class StreamRoomBindOut(BaseModel):
+    room_code: str
+    session_id: str
+    expires_at: datetime
+    watch_url: str
+
+
+@router.post(
+    "/sessions/{session_id}/bind-room",
+    response_model=StreamRoomBindOut,
+)
+def bind_permanent_room(
+    body: StreamRoomBindIn,
+    session: StreamSession = Depends(require_session_control),
+    db: Session = Depends(get_db),
+) -> StreamRoomBindOut:
+    """Bind a permanent phone watch URL (#r=svr_...) to this active stream session.
+
+    Reuses the existing stream_view_tickets table (no schema migration needed):
+    updates the room row to point to the latest active session for the same owner.
+    """
+    now = _now()
+    if _effective_status(session, now) == "ended":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Stream session has ended")
+    room_code = body.room_code.strip()
+    if not _ROOM_CODE_RE.match(room_code):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid room_code format")
+
+    ticket_hash = hash_token(room_code)
+    expires_at = _aware(session.expires_at)
+    existing = (
+        db.query(StreamViewTicket)
+        .filter(StreamViewTicket.ticket_hash == ticket_hash)
+        .one_or_none()
+    )
+    if existing is not None:
+        prev_session = db.get(StreamSession, existing.session_id)
+        if prev_session is not None and prev_session.owner_id != session.owner_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Room code belongs to another owner")
+        existing.session_id = session.id
+        existing.created_at = now
+        existing.expires_at = expires_at
+        existing.redeemed_at = None
+        existing.revoked = False
+    else:
+        db.add(
+            StreamViewTicket(
+                id=new_opaque_id("tkt_", 12),
+                session_id=session.id,
+                ticket_hash=ticket_hash,
+                created_at=now,
+                expires_at=expires_at,
+                revoked=False,
+            )
+        )
+    db.commit()
+    return StreamRoomBindOut(
+        room_code=room_code,
+        session_id=session.id,
+        expires_at=expires_at,
+        watch_url=f"{PUBLIC_VIEWER_BASE_URL}/watch/#r={room_code}",
     )
 
 
@@ -245,28 +319,26 @@ def redeem_view_ticket(ticket: str, db: Session = Depends(get_db)) -> StreamRede
     session = db.get(StreamSession, row.session_id)
     if session is None:
         raise generic_error
-    if row.redeemed_at is not None or row.revoked or _aware(row.expires_at) <= now:
+    if row.revoked or _aware(row.expires_at) <= now:
         raise generic_error
     if session.viewers_revoked_at is not None and _aware(row.created_at) <= _aware(session.viewers_revoked_at):
         raise generic_error
     if _effective_status(session, now) == "ended":
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="Stream session has ended")
 
-    # Atomic single-use claim: only one concurrent redeem can flip redeemed_at.
-    claimed = db.execute(
-        update(StreamViewTicket)
-        .where(
-            StreamViewTicket.id == row.id,
-            StreamViewTicket.redeemed_at.is_(None),
-            StreamViewTicket.revoked.is_(False),
-            StreamViewTicket.expires_at > now,
+    # Reusable while the Sidecar session remains live and unrevoked.
+    # Record the first redemption timestamp without invalidating refreshes or phone switches.
+    if row.redeemed_at is None:
+        db.execute(
+            update(StreamViewTicket)
+            .where(
+                StreamViewTicket.id == row.id,
+                StreamViewTicket.redeemed_at.is_(None),
+                StreamViewTicket.revoked.is_(False),
+            )
+            .values(redeemed_at=now)
+            .execution_options(synchronize_session=False)
         )
-        .values(redeemed_at=now)
-        .execution_options(synchronize_session=False)
-    )
-    if claimed.rowcount != 1:
-        db.rollback()
-        raise generic_error
 
     raw_credential = new_opaque_id("svc_", 24)
     credential_id = new_opaque_id("view_", 12)

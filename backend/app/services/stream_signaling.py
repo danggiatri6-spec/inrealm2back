@@ -60,13 +60,14 @@ CLOSE_SESSION_ENDED = 4410
 CLOSE_PUBLISHER_REPLACED = 4000
 CLOSE_HEARTBEAT_TIMEOUT = 1001
 
-QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
-PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "control_event"})
-WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "bye", "control"})
-MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
+QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30", "portrait480p24", "portrait720p30"})
+PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "set_mode_result", "set_viewport_result", "control_event"})
+WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
+MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat"})
+MOBILE_CHAT_COMMANDS = frozenset({"send_chat"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
 MOBILE_OBJECT_ACTIONS = frozenset({"touch", "sit"})
-MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack"})
+MOBILE_CONTROL_EVENTS = frozenset({"pick_result", "world_state", "chat_event", "control_ack", "media_capabilities"})
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _CHAT_CHANNEL_RE = re.compile(r"^-?\d{1,9}$")
 CANDIDATE_KEYS = frozenset({"candidate", "sdpMid", "sdpMLineIndex", "usernameFragment"})
@@ -749,6 +750,31 @@ class SignalingHub:
             return {"candidate": payload.get("candidate")}
         if message_type == "bye":
             return {}
+        if message_type == "set_mode_result":
+            mode = payload.get("mode")
+            applied = payload.get("applied")
+            if not isinstance(mode, str) or mode not in {"video", "voice_only", "text_only"} or not isinstance(applied, bool):
+                raise SignalingError("invalid_stream_mode", "set_mode_result requires a supported mode and boolean applied")
+            return {"mode": mode, "applied": applied}
+        if message_type == "set_viewport_result":
+            width = payload.get("width")
+            height = payload.get("height")
+            applied = payload.get("applied")
+            native_viewer_queued = payload.get("native_viewer_queued", False)
+            valid = (
+                isinstance(width, int) and not isinstance(width, bool)
+                and isinstance(height, int) and not isinstance(height, bool)
+                and 320 <= width <= 1920 and 180 <= height <= 1920
+                and width % 2 == 0 and height % 2 == 0
+                and isinstance(applied, bool)
+                and isinstance(native_viewer_queued, bool)
+            )
+            if not valid:
+                raise SignalingError("invalid_viewport", "set_viewport_result requires even bounded dimensions and boolean applied flags")
+            return {
+                "width": width, "height": height, "applied": applied,
+                "native_viewer_queued": native_viewer_queued,
+            }
         if message_type == "control_event":
             event_type = payload.get("event_type")
             data = payload.get("data")
@@ -824,8 +850,8 @@ class SignalingHub:
             if not isinstance(target_id, str) or (target_id != "" and not _SAFE_ID_RE.match(target_id)):
                 raise SignalingError("invalid_control", "chat target_id invalid")
             clean = {"channel": channel, "target_id": target_id, "text": text}
-        else:  # toggle_inrealm
-            clean = {"enabled": flag("enabled")}
+        else:
+            raise SignalingError("control_type_denied", "Unsupported mobile control command")
 
         seq = payload.get("seq")
         if seq is not None and (isinstance(seq, bool) or not isinstance(seq, int) or not (0 <= seq <= 2**31 - 1)):
@@ -848,6 +874,23 @@ class SignalingHub:
             if preset not in QUALITY_PRESETS:
                 raise SignalingError("invalid_quality", "set_quality preset is not supported")
             return {"from": client_id, "preset": preset}
+        if message_type == "set_mode":
+            mode = payload.get("mode")
+            if not isinstance(mode, str) or mode not in {"video", "voice_only", "text_only"}:
+                raise SignalingError("invalid_stream_mode", "set_mode requires video, voice_only, or text_only")
+            return {"from": client_id, "mode": mode}
+        if message_type == "set_viewport":
+            width = payload.get("width")
+            height = payload.get("height")
+            valid = (
+                isinstance(width, int) and not isinstance(width, bool)
+                and isinstance(height, int) and not isinstance(height, bool)
+                and 320 <= width <= 1920 and 180 <= height <= 1920
+                and width % 2 == 0 and height % 2 == 0
+            )
+            if not valid:
+                raise SignalingError("invalid_viewport", "set_viewport requires even width/height within supported bounds")
+            return {"from": client_id, "width": width, "height": height}
         if message_type == "control":
             command, clean, seq = SignalingHub._validate_control(payload)
             out: dict[str, Any] = {"from": client_id, "command": command, "args": clean}
@@ -900,7 +943,10 @@ class SignalingHub:
         if message_type not in WATCHER_RELAY_TYPES:
             raise SignalingError("unknown_message_type", f"Watcher cannot send '{message_type}'")
         if message_type == "control":
-            if not conn.allow_control or not channel.allow_control:
+            command, _, _ = self._validate_control(payload)
+            # Nearby text chat is a communication feature, not avatar movement
+            # control. Keep it available when touch/gameplay control is disabled.
+            if command not in MOBILE_CHAT_COMMANDS and (not conn.allow_control or not channel.allow_control):
                 raise SignalingError("control_disabled", "Mobile control is disabled for this session")
             if not self.allow_control_message(conn):
                 raise SignalingError("control_rate_limited", "Mobile control rate limit exceeded")

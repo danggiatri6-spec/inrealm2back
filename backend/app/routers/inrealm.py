@@ -50,11 +50,92 @@ def _normalize_avatar_uuid(value: str) -> str:
         raise HTTPException(status_code=422, detail="Avatar UUID must be a valid UUID")
 
 
-def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | None:
+def _normalize_region_corner(value: str) -> tuple[float, float, float] | str:
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = raw.strip("<>").split(",")
+        if len(parts) != 3:
+            return raw.casefold()
+        return tuple(round(float(part.strip()), 3) for part in parts)
+    except ValueError:
+        return raw.casefold()
+
+
+def _active_region_binding_candidates_for_parcel(
+    db: Session,
+    parcel_uuid: str,
+    region_name: str = "",
+) -> list[RegionBinding]:
+    query = db.query(RegionBinding).filter(
+        RegionBinding.parcel_id.in_([parcel_uuid, ""]),
+        RegionBinding.enabled.is_(True),
+    )
+    if region_name.strip():
+        query = query.filter(RegionBinding.region_name.ilike(region_name.strip()))
+    return query.all()
+
+
+def _select_region_binding_for_context(
+    candidates: list[RegionBinding],
+    region_name: str,
+    region_corner: str,
+) -> RegionBinding | None:
+    requested_name = (region_name or "").strip().casefold()
+    if not requested_name:
+        return None
+    requested_corner = _normalize_region_corner(region_corner)
+    matches: list[tuple[int, int, int, RegionBinding]] = []
+    for candidate in candidates:
+        candidate_name = (candidate.region_name or "").strip()
+        if not candidate_name or candidate_name.casefold() != requested_name:
+            continue
+        candidate_corner = (candidate.region_corner or "").strip()
+        if candidate_corner and _normalize_region_corner(candidate_corner) != requested_corner:
+            continue
+        # Prefer parcel-specific deployment over region-wide, then exact
+        # region-corner data, then the newest row within that same scope.
+        matches.append((int(bool(candidate.parcel_id)), int(bool(candidate_corner)), candidate.id, candidate))
+    if not matches:
+        return None
+    return max(matches, key=lambda item: (item[0], item[1], item[2]))[3]
+
+
+def _active_region_binding_for_parcel_context(
+    db: Session,
+    parcel_uuid: str,
+    region_name: str,
+    region_corner: str,
+) -> RegionBinding | None:
+    return _select_region_binding_for_context(
+        _active_region_binding_candidates_for_parcel(db, parcel_uuid, region_name),
+        region_name,
+        region_corner,
+    )
+
+
+def _active_parcel_bindings(db: Session, parcel_uuid: str) -> list[RegionBinding]:
     return db.query(RegionBinding).filter(
         RegionBinding.parcel_id == parcel_uuid,
         RegionBinding.enabled.is_(True),
-    ).one_or_none()
+    ).order_by(RegionBinding.id.desc()).all()
+
+
+def _unambiguous_parcel_binding(bindings: list[RegionBinding]) -> RegionBinding | None:
+    if not bindings:
+        return None
+    # A parcel-level API has no scene id. If active deployments map the same
+    # parcel to different region scopes, do not guess which region-owner grant
+    # applies. Parcel owner/builders remain independently authorized.
+    scopes = {(item.region_name.strip(), (item.region_corner or "").strip()) for item in bindings}
+    if len(scopes) != 1:
+        return None
+    return bindings[0]
+
+
+def _active_parcel_binding(db: Session, parcel_uuid: str) -> RegionBinding | None:
+    return _unambiguous_parcel_binding(_active_parcel_bindings(db, parcel_uuid))
 
 
 def _has_region_owner_grant(
@@ -73,27 +154,141 @@ def _has_region_owner_grant(
     return grant is not None
 
 
-def _require_parcel_build_access(db: Session, parcel_uuid: str, identity: SLIdentity) -> InRealmParcelAccess | None:
+def _parcel_builder_avatar_uuids(access: InRealmParcelAccess) -> set[str]:
+    try:
+        values = json.loads(access.builder_avatar_uuids_json or "[]")
+    except (TypeError, ValueError):
+        return set()
+    if not isinstance(values, list):
+        return set()
+    return {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
+
+
+def _require_parcel_build_access(
+    db: Session,
+    parcel_uuid: str,
+    identity: SLIdentity,
+    binding: RegionBinding | None = None,
+) -> InRealmParcelAccess | None:
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel_uuid,
         InRealmParcelAccess.enabled.is_(True),
     ).one_or_none()
     if access is not None:
-        builders = set(json.loads(access.builder_avatar_uuids_json or "[]"))
-        if identity.avatar_uuid == access.parcel_owner_avatar_uuid or identity.avatar_uuid in builders:
+        builders = _parcel_builder_avatar_uuids(access)
+        owner_uuid = (access.parcel_owner_avatar_uuid or "").strip().casefold()
+        if identity.avatar_uuid.casefold() == owner_uuid or identity.avatar_uuid.casefold() in builders:
             return access
 
     # Region Owner authority is scoped to a live RegionBinding and its exact
     # region name/corner. It never comes from client-supplied region headers.
-    binding = _active_parcel_binding(db, parcel_uuid)
-    if _has_region_owner_grant(db, identity, binding):
+    effective_binding = binding if binding is not None else _active_parcel_binding(db, parcel_uuid)
+    if _has_region_owner_grant(db, identity, effective_binding):
         return access
     raise HTTPException(status_code=403, detail="Avatar does not have build permission on this parcel")
+
+
+def _resolve_scene_region_binding(
+    db: Session,
+    scene_id: str,
+    region_name: str,
+    region_corner: str,
+    parcel_uuid: str,
+) -> RegionBinding | None:
+    candidates = db.query(RegionBinding).filter(
+        RegionBinding.scene_id == scene_id,
+        RegionBinding.region_name == region_name,
+        RegionBinding.enabled.is_(True),
+    ).order_by(RegionBinding.id.desc()).all()
+    if not candidates:
+        return None
+    requested_corner = _normalize_region_corner(region_corner)
+    requested_parcel = (parcel_uuid or "").strip().casefold()
+    if region_corner.strip():
+        matches = [
+            item for item in candidates
+            if not (item.region_corner or "").strip()
+            or _normalize_region_corner(item.region_corner) == requested_corner
+        ]
+    else:
+        # Older clients may omit the corner. Permit only a single unambiguous
+        # region scope; never select a different deployment by recency alone.
+        scopes = {_normalize_region_corner(item.region_corner or "") for item in candidates}
+        if len(scopes) != 1:
+            return None
+        matches = candidates
+    if requested_parcel:
+        matches = [
+            item for item in matches
+            if not (item.parcel_id or "").strip()
+            or (item.parcel_id or "").strip().casefold() == requested_parcel
+        ]
+    else:
+        # A missing parcel identifier cannot choose between deployments of
+        # the same scene in one region that target different parcels.
+        parcel_scopes = {(item.parcel_id or "").strip().casefold() for item in matches}
+        if len(parcel_scopes) != 1:
+            return None
+    if not matches:
+        return None
+    return max(
+        matches,
+        key=lambda item: (
+            int(bool((item.parcel_id or "").strip())),
+            int(bool((item.region_corner or "").strip())),
+            item.id,
+        ),
+    )
+
+
+def _require_scene_binding_build_access(
+    db: Session,
+    binding: RegionBinding | None,
+    identity: SLIdentity,
+) -> None:
+    """Require Full Mode authority for any shared scene placement/environment write."""
+    if binding is None:
+        raise HTTPException(status_code=403, detail="Full Mode requires an active InRealm parcel or region binding")
+    parcel_uuid = (binding.parcel_id or "").strip()
+    if parcel_uuid:
+        _require_parcel_build_access(db, _parcel_uuid(parcel_uuid), identity, binding=binding)
+        return
+    if not _has_region_owner_grant(db, identity, binding):
+        raise HTTPException(status_code=403, detail="Avatar does not have Full Mode permission for this region")
+
+
+def _require_parcel_context_build_access(
+    db: Session,
+    parcel_uuid: str,
+    identity: SLIdentity,
+    region_name: str,
+    region_corner: str,
+) -> None:
+    """Authorize parcel-instance writes against the exact active region/parcel deployment."""
+    name = (region_name or "").strip()
+    corner = (region_corner or "").strip()
+    if not name or not corner:
+        raise HTTPException(status_code=403, detail="Full Mode requires the current Viewer region name and corner")
+    candidates = _active_region_binding_candidates_for_parcel(db, parcel_uuid, name)
+    binding = _select_region_binding_for_context(candidates, name, corner)
+    if binding is not None:
+        _require_scene_binding_build_access(db, binding, identity)
+        return
+    # A binding exists for this parcel or this region, but not for the exact
+    # Viewer context. Never fall back to a parcel ACL when deployment context
+    # is stale, ambiguous, or belongs to a different region corner.
+    same_region = [item for item in candidates if (item.region_name or "").strip().casefold() == name.casefold()]
+    active_parcel_bindings = _active_parcel_bindings(db, parcel_uuid)
+    if same_region or active_parcel_bindings:
+        raise HTTPException(status_code=403, detail="No unambiguous active InRealm binding for this parcel and region context")
+    _require_parcel_build_access(db, parcel_uuid, identity)
 
 
 @router.get("/parcels/{parcel_uuid}/build-permission")
 def get_parcel_build_permission(
     parcel_uuid: str,
+    region_name: str = Query(min_length=1, max_length=128),
+    region_corner: str = Query(min_length=1, max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -107,12 +302,25 @@ def get_parcel_build_permission(
     access = db.query(InRealmParcelAccess).filter(
         InRealmParcelAccess.parcel_uuid == parcel,
     ).one_or_none()
-    binding = _active_parcel_binding(db, parcel)
+    active_bindings = _active_parcel_bindings(db, parcel)
+    region_candidates = _active_region_binding_candidates_for_parcel(db, parcel, region_name)
+    binding = _select_region_binding_for_context(region_candidates, region_name, region_corner)
+    # Any active candidate for this parcel/region that does not match the
+    # exact corner is stale or ambiguous and must not fall back to parcel ACL.
+    binding_context_mismatch = bool((region_candidates or active_bindings) and binding is None)
     region_owner = _has_region_owner_grant(db, identity, binding)
-    parcel_owner = bool(access and access.enabled and identity.avatar_uuid == access.parcel_owner_avatar_uuid)
-    builder = bool(access and access.enabled and identity.avatar_uuid in set(json.loads(access.builder_avatar_uuids_json or "[]")))
+    # A region-wide binding (empty parcel_id) is not controlled by an ACL for
+    # one parcel inside that region. Only the exact region-owner grant can
+    # authorize Full Mode against that shared deployment.
+    region_wide_binding = binding is not None and not (binding.parcel_id or "").strip()
+    builders = _parcel_builder_avatar_uuids(access) if access is not None else set()
+    owner_uuid = (access.parcel_owner_avatar_uuid or "").strip().casefold() if access is not None else ""
+    parcel_owner = bool(not region_wide_binding and not binding_context_mismatch and access and access.enabled and identity.avatar_uuid.casefold() == owner_uuid)
+    builder = bool(not region_wide_binding and not binding_context_mismatch and access and access.enabled and identity.avatar_uuid.casefold() in builders)
     can_build = bool(region_owner or parcel_owner or builder)
-    managed = bool(access is not None or binding is not None)
+    # Ambiguous or region-wide active bindings are still managed; they must
+    # never silently open Full Mode when no parcel ACL row exists.
+    managed = bool(access is not None or active_bindings or region_candidates or binding is not None)
     role = "region_owner" if region_owner else "parcel_owner" if parcel_owner else "builder" if builder else "player"
     return {
         "parcelUuid": parcel,
@@ -270,18 +478,24 @@ class GuestOrderIn(BaseModel):
 
 class ParcelInstanceCreate(BaseModel):
     inventory_item_id: str = Field(min_length=1, max_length=64)
+    region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(min_length=1, max_length=128)
     position: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
     scale: list[float] = Field(default_factory=lambda: [1.0, 1.0, 1.0], min_length=3, max_length=3)
 
 
 class ParcelInstanceUpdate(BaseModel):
+    region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(min_length=1, max_length=128)
     position: list[float] | None = Field(default=None, min_length=3, max_length=3)
     rotation: list[float] | None = Field(default=None, min_length=3, max_length=3)
     scale: list[float] | None = Field(default=None, min_length=3, max_length=3)
 
 
 class CopyInstanceIn(BaseModel):
+    region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(min_length=1, max_length=128)
     offset: list[float] = Field(default_factory=lambda: [0.5, 0.0, 0.0], min_length=3, max_length=3)
 
 
@@ -488,7 +702,19 @@ def list_parcel_instances(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    # Viewing deployed scene content is a Player capability, not a build grant.
+    # Only expose instances while the parcel has a live InRealm deployment;
+    # _instance_out strips copy/modify ownership for non-owners. Keep the build
+    # ACL on every mutating endpoint below.
+    binding = _active_parcel_binding(db, parcel)
+    if binding is None:
+        return {"parcelUuid": parcel, "instances": []}
+    scene = db.query(Scene).filter(
+        Scene.id == binding.scene_id,
+        Scene.status == "published",
+    ).one_or_none()
+    if scene is None:
+        return {"parcelUuid": parcel, "instances": []}
     rows = (
         db.query(InRealmParcelInstance)
         .filter(InRealmParcelInstance.parcel_uuid == parcel)
@@ -506,7 +732,7 @@ def create_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, body.region_name, body.region_corner)
     item = (
         db.query(InRealmSLInventoryItem)
         .filter(
@@ -546,7 +772,7 @@ def copy_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, body.region_name, body.region_corner)
     source = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -594,7 +820,7 @@ def update_parcel_instance(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, body.region_name, body.region_corner)
     row = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -620,11 +846,13 @@ def update_parcel_instance(
 def delete_parcel_instance(
     parcel_uuid: str,
     instance_id: str,
+    region_name: str = Query(min_length=1, max_length=128),
+    region_corner: str = Query(min_length=1, max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> Response:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, region_name, region_corner)
     row = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -648,11 +876,13 @@ def delete_parcel_instance(
 def delete_owned_item_instances(
     parcel_uuid: str,
     owned_item_id: str = Query(min_length=1, max_length=64),
+    region_name: str = Query(min_length=1, max_length=128),
+    region_corner: str = Query(min_length=1, max_length=128),
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
     parcel = _parcel_uuid(parcel_uuid)
-    _require_parcel_build_access(db, parcel, identity)
+    _require_parcel_context_build_access(db, parcel, identity, region_name, region_corner)
     rows = (
         db.query(InRealmParcelInstance)
         .filter(
@@ -1096,7 +1326,9 @@ def rez_scene_for_avatar(
 
 
 class SaveScenePlacementRequest(BaseModel):
-    region_name: str = Field(default="", max_length=128)
+    region_name: str = Field(min_length=1, max_length=128)
+    region_corner: str = Field(default="", max_length=128)
+    parcel_uuid: str = Field(default="", max_length=64)
     anchor_x: float | None = None
     anchor_y: float | None = None
     anchor_z: float | None = None
@@ -1111,19 +1343,25 @@ def save_scene_placement_and_env(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Save scene anchor/yaw and shared environment settings using SL identity HMAC (no gateway token)."""
-    _require_scene_rez_avatar(db, identity)
+    """Save shared scene placement/environment using the verified Viewer session and parcel Full Mode ACL."""
     scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
 
     updated_binding = None
-    base_q = db.query(RegionBinding).filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
-    binding = None
-    if body.region_name.strip():
-        binding = base_q.filter(RegionBinding.region_name.ilike(body.region_name.strip())).order_by(RegionBinding.id.desc()).first()
+    region_name = body.region_name.strip()
+    region_corner = body.region_corner.strip()
+    parcel_uuid = _parcel_uuid(body.parcel_uuid) if body.parcel_uuid.strip() else ""
+    if not region_name:
+        raise HTTPException(status_code=403, detail="Full Mode requires an exact active region binding")
+    # Resolve the exact region corner when available; an omitted corner is
+    # accepted only when all active deployments share one unambiguous scope.
+    binding = _resolve_scene_region_binding(db, scene.id, region_name, region_corner, parcel_uuid)
     if binding is None:
-        binding = base_q.order_by(RegionBinding.id.desc()).first()
+        raise HTTPException(status_code=403, detail="No unambiguous active InRealm binding for this exact region/corner")
+    # Scene-use/rez eligibility is not Full Mode. Shared placement and
+    # environment writes require the current binding's parcel/region build ACL.
+    _require_scene_binding_build_access(db, binding, identity)
     if binding is not None:
         if body.anchor_x is not None:
             binding.anchor_x = body.anchor_x

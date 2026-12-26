@@ -203,7 +203,7 @@ class TestViewerSessionIdentity(unittest.TestCase):
             db.commit()
 
         response = self.client.get(
-            f"/api/v1/inrealm/parcels/{parcel_uuid}/build-permission",
+            f"/api/v1/inrealm/parcels/{parcel_uuid}/build-permission?region_name=Test%20Region&region_corner=%3C0%2C%200%2C%200%3E",
             headers={"Authorization": f"Bearer {token}"},
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -222,7 +222,7 @@ class TestViewerSessionIdentity(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 401)
-        build = self.client.get(f"/api/v1/inrealm/parcels/{AVATAR_A}/build-permission")
+        build = self.client.get(f"/api/v1/inrealm/parcels/{AVATAR_A}/build-permission?region_name=Test%20Region&region_corner=%3C0%2C%200%2C%200%3E")
         self.assertEqual(build.status_code, 401)
         with self.assertRaises(HTTPException) as raised:
             require_sl_avatar(db=None)
