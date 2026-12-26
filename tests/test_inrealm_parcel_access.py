@@ -33,10 +33,13 @@ class TestParcelBuildAccess(unittest.TestCase):
         binding_query.order_by.return_value = binding_query
         binding_query.limit.return_value = binding_query
         binding_query.all.return_value = []
+        region_query = Mock()
+        region_query.filter.return_value = region_query
+        region_query.all.return_value = []
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = None
-        db.query.side_effect = [acl_query, binding_query, grant_query]
+        db.query.side_effect = [acl_query, binding_query, region_query, grant_query]
         return db
 
     def _access(self, enabled=True):
@@ -56,7 +59,7 @@ class TestParcelBuildAccess(unittest.TestCase):
             builder_avatar_uuids_json="{not-json",
             enabled=True,
         )
-        result = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(malformed))
+        result = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(malformed), region_name="Test Region", region_corner="<0, 0, 0>")
         self.assertTrue(result["managed"])
         self.assertFalse(result["canBuild"])
         with self.assertRaises(HTTPException) as caught:
@@ -64,7 +67,7 @@ class TestParcelBuildAccess(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 403)
 
     def test_build_permission_endpoint_reports_unmanaged_parcel(self):
-        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(None))
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(None), region_name="Test Region", region_corner="<0, 0, 0>")
         self.assertEqual(result, {"parcelUuid": PARCEL, "managed": False, "canBuild": False, "role": "player", "scope": "none"})
 
     def test_ambiguous_parcel_bindings_do_not_grant_region_owner_access(self):
@@ -199,7 +202,7 @@ class TestParcelBuildAccess(unittest.TestCase):
         ]
         db = Mock()
         db.query.side_effect = [acl_query, bindings_query]
-        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "player"), db)
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "player"), db, region_name="Test Region", region_corner="<0, 0, 0>")
         self.assertTrue(result["managed"])
         self.assertFalse(result["canBuild"])
         self.assertEqual(result["role"], "player")
@@ -221,9 +224,15 @@ class TestParcelBuildAccess(unittest.TestCase):
         grant_query = Mock()
         grant_query.filter.return_value = grant_query
         grant_query.one_or_none.return_value = None
-        db.query.side_effect = [acl_query, binding_query, grant_query]
+        region_query = Mock()
+        region_query.filter.return_value = region_query
+        region_query.all.return_value = [RegionBinding(
+            id=1, gateway_id="gateway-1", scene_id="scene-1", parcel_id=PARCEL,
+            region_name="Test Region", region_corner="<0, 0, 0>", enabled=True,
+        )]
+        db.query.side_effect = [acl_query, binding_query, region_query, grant_query]
 
-        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), db)
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), db, region_name="Test Region", region_corner="<0, 0, 0>")
         self.assertTrue(result["managed"])
         self.assertFalse(result["canBuild"])
         self.assertEqual(result["role"], "player")
@@ -250,9 +259,12 @@ class TestParcelBuildAccess(unittest.TestCase):
             id="rog_test", avatar_uuid=STRANGER, region_name="Test Region",
             region_corner="<0, 0, 0>", granted_by_owner_id="owner-console-1", enabled=True,
         )
-        db.query.side_effect = [access_query, binding_query, grant_query]
+        region_query = Mock()
+        region_query.filter.return_value = region_query
+        region_query.all.return_value = [binding]
+        db.query.side_effect = [access_query, binding_query, region_query, grant_query]
 
-        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "region-owner"), db)
+        result = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "region-owner"), db, region_name="Test Region", region_corner="<0, 0, 0>")
         self.assertTrue(result["managed"])
         self.assertTrue(result["canBuild"])
         self.assertEqual(result["role"], "region_owner")
@@ -571,15 +583,15 @@ class TestParcelBuildAccess(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 403)
 
     def test_build_permission_endpoint_grants_owner_and_builder(self):
-        owner = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access()))
-        builder = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(self._access()))
+        owner = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access()), region_name="Test Region", region_corner="<0, 0, 0>")
+        builder = get_parcel_build_permission(PARCEL, SLIdentity(BUILDER, "builder"), self._db(self._access()), region_name="Test Region", region_corner="<0, 0, 0>")
         self.assertTrue(owner["managed"])
         self.assertTrue(owner["canBuild"])
         self.assertTrue(builder["canBuild"])
 
     def test_build_permission_endpoint_denies_stranger_and_disabled_acl(self):
-        stranger = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(self._access()))
-        disabled = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access(enabled=False)))
+        stranger = get_parcel_build_permission(PARCEL, SLIdentity(STRANGER, "stranger"), self._db(self._access()), region_name="Test Region", region_corner="<0, 0, 0>")
+        disabled = get_parcel_build_permission(PARCEL, SLIdentity(OWNER, "owner"), self._db(self._access(enabled=False)), region_name="Test Region", region_corner="<0, 0, 0>")
         self.assertTrue(stranger["managed"])
         self.assertFalse(stranger["canBuild"])
         self.assertTrue(disabled["managed"])
