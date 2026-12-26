@@ -61,7 +61,7 @@ CLOSE_PUBLISHER_REPLACED = 4000
 CLOSE_HEARTBEAT_TIMEOUT = 1001
 
 QUALITY_PRESETS = frozenset({"480p24", "540p30", "720p30"})
-PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "control_event"})
+PUBLISHER_RELAY_TYPES = frozenset({"offer", "ice", "bye", "set_quality_result", "set_mode_result", "set_viewport_result", "control_event"})
 WATCHER_RELAY_TYPES = frozenset({"answer", "ice", "set_quality", "set_mode", "set_viewport", "bye", "control"})
 MOBILE_CONTROL_COMMANDS = frozenset({"move", "camera", "tap_pick", "object_action", "send_chat", "toggle_inrealm"})
 # Remote pay is deliberately excluded: payment requires explicit local confirmation.
@@ -761,6 +761,19 @@ class SignalingHub:
             if len(encoded.encode("utf-8")) > 8192:
                 raise SignalingError("message_too_large", "control_event data exceeds 8 KiB")
             return {"event_type": event_type, "data": data}
+        if message_type == "set_mode_result":
+            mode, applied = payload.get("mode"), payload.get("applied")
+            if mode not in {"video", "voice_only", "text_only"} or not isinstance(applied, bool):
+                raise SignalingError("invalid_stream_mode_result", "set_mode_result requires a supported mode and boolean applied")
+            return {"to": _watcher_target(payload), "mode": mode, "applied": applied}
+        if message_type == "set_viewport_result":
+            width, height, applied = payload.get("width"), payload.get("height"), payload.get("applied")
+            if (isinstance(width, bool) or not isinstance(width, int)
+                    or isinstance(height, bool) or not isinstance(height, int)
+                    or not (320 <= width <= 1920 and 320 <= height <= 1920)
+                    or width % 2 or height % 2 or not isinstance(applied, bool)):
+                raise SignalingError("invalid_viewport_result", "set_viewport_result requires bounded even dimensions and boolean applied")
+            return {"to": _watcher_target(payload), "width": width, "height": height, "applied": applied}
         # set_quality_result
         preset = payload.get("preset")
         applied = payload.get("applied")
