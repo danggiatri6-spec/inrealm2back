@@ -90,6 +90,33 @@ class TestParcelBuildAccess(unittest.TestCase):
         self.assertTrue(result["managed"])
         self.assertFalse(result["canBuild"])
 
+    def test_parcel_acl_does_not_authorize_region_wide_scene_binding(self):
+        acl_query = Mock()
+        acl_query.filter.return_value = acl_query
+        acl_query.one_or_none.return_value = self._access()
+        parcel_bindings = Mock()
+        parcel_bindings.filter.return_value = parcel_bindings
+        parcel_bindings.order_by.return_value = parcel_bindings
+        parcel_bindings.all.return_value = []
+        region_bindings = Mock()
+        region_bindings.filter.return_value = region_bindings
+        region_bindings.all.return_value = [RegionBinding(
+            id=7, gateway_id="gateway-1", scene_id="scene-region", parcel_id="",
+            region_name="Test Region", region_corner="<0, 0, 0>", enabled=True,
+        )]
+        grant_query = Mock()
+        grant_query.filter.return_value = grant_query
+        grant_query.one_or_none.return_value = None
+        db = Mock()
+        db.query.side_effect = [acl_query, parcel_bindings, region_bindings, grant_query]
+        result = get_parcel_build_permission(
+            PARCEL, SLIdentity(OWNER, "parcel-owner"), db,
+            region_name="Test Region", region_corner="<0, 0, 0>",
+        )
+        self.assertTrue(result["managed"])
+        self.assertFalse(result["canBuild"])
+        self.assertEqual(result["role"], "player")
+
     def test_region_wide_binding_allows_only_exact_region_owner_grant(self):
         acl_query = Mock()
         acl_query.filter.return_value = acl_query
