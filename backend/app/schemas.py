@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -230,6 +230,23 @@ class RezzerSyncResponse(BaseModel):
     message: str = "" 
 
 
+class BaseSceneCreateRequest(BaseModel):
+    ground_type: Literal[
+        "ocean",
+        "swiss_meadow",
+        "swiss_alpine",
+        "snow_alpine",
+        "stream_valley",
+        "desert_dunes",
+        "autumn_plains",
+        "forest_glade",
+        "desert",
+        "snow",
+    ] = "ocean"
+    sky_preset: Literal["sky1", "sky2", "sky3", "sky4"] = "sky1"
+    publish_now: bool = False
+
+
 class RegionSceneLayerOut(BaseModel):
     binding_id: int
     scene_id: str
@@ -242,6 +259,8 @@ class RegionSceneLayerOut(BaseModel):
     rotation_yaw_deg: float = 0.0
     elevation_mode: str = "parcel_ground"
     fixed_altitude_m: float | None = None
+    ground_type: str = "ocean"
+    ocean_enabled: bool = True
     env_settings: dict[str, Any] = {}
     audio_stream_url: str = ""
     hide_outside_parcel: bool

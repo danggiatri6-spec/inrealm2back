@@ -217,6 +217,9 @@ def list_region_scenes(
                 )
             )
 
+        manifest_data = json.loads(rev.manifest_json)
+        ground_type = str(manifest_data.get("ground_type") or "ocean")
+        ocean_enabled = bool(manifest_data.get("ocean_enabled", ground_type == "ocean"))
         layers.append(
             RegionSceneLayerOut(
                 binding_id=b.id,
@@ -230,10 +233,12 @@ def list_region_scenes(
                 rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
                 elevation_mode=b.elevation_mode or "parcel_ground",
                 fixed_altitude_m=b.fixed_altitude_m,
-                env_settings=(json.loads(rev.manifest_json).get("env_settings") or {}),
-                audio_stream_url=(json.loads(rev.manifest_json).get("audio_stream_url") or ""),
+                ground_type=ground_type,
+                ocean_enabled=ocean_enabled,
+                env_settings=(manifest_data.get("env_settings") or {}),
+                audio_stream_url=(manifest_data.get("audio_stream_url") or ""),
                 hide_outside_parcel=b.hide_outside_parcel,
-                manifest=json.loads(rev.manifest_json),
+                manifest=manifest_data,
                 assets=assets,
             )
         )
@@ -336,6 +341,8 @@ def list_public_region_scenes(
                 rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
                 elevation_mode=b.elevation_mode or "parcel_ground",
                 fixed_altitude_m=b.fixed_altitude_m,
+                ground_type=str(manifest_obj.get("ground_type") or "ocean"),
+                ocean_enabled=bool(manifest_obj.get("ocean_enabled", str(manifest_obj.get("ground_type") or "ocean") == "ocean")),
                 env_settings=env_settings_obj,
                 audio_stream_url=audio_url_str,
                 hide_outside_parcel=b.hide_outside_parcel,
