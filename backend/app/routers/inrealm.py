@@ -2552,7 +2552,7 @@ def owner_list_asset_library(
 
     _ensure_asset_library_table(db)
     rows = db.execute(
-        text("SELECT id, name, filename, sha256, size_bytes, media_type, created_at FROM inrealm_asset_library WHERE owner_id = :o ORDER BY created_at DESC"),
+        text("SELECT id, name, filename, sha256, size_bytes, media_type, created_at FROM inrealm_asset_library WHERE owner_id IN (:o, 'owner_builtin') ORDER BY created_at DESC"),
         {"o": owner_id},
     ).fetchall()
     return {
@@ -2640,7 +2640,7 @@ def owner_rename_asset_library(
     if not new_name:
         raise HTTPException(status_code=422, detail="Asset name cannot be empty")
     res = db.execute(
-        text("UPDATE inrealm_asset_library SET name = :n WHERE id = :id AND owner_id = :o"),
+        text("UPDATE inrealm_asset_library SET name = :n WHERE id = :id AND owner_id IN (:o, 'owner_builtin')"),
         {"n": new_name, "id": asset_id, "o": owner_id},
     )
     db.commit()
@@ -2659,7 +2659,7 @@ def owner_delete_asset_library(
 
     _ensure_asset_library_table(db)
     res = db.execute(
-        text("DELETE FROM inrealm_asset_library WHERE id = :id AND owner_id = :o"),
+        text("DELETE FROM inrealm_asset_library WHERE id = :id AND owner_id IN (:o, 'owner_builtin')"),
         {"id": asset_id, "o": owner_id},
     )
     db.commit()
@@ -2688,7 +2688,7 @@ def owner_compose_scene(
     lib_by_id: dict[str, dict[str, Any]] = {}
     if asset_ids:
         rows = db.execute(
-            text("SELECT id, name, filename, sha256, size_bytes, media_type FROM inrealm_asset_library WHERE owner_id = :o"),
+            text("SELECT id, name, filename, sha256, size_bytes, media_type FROM inrealm_asset_library WHERE owner_id IN (:o, 'owner_builtin')"),
             {"o": owner_id},
         ).fetchall()
         for r in rows:
@@ -2788,6 +2788,109 @@ def owner_compose_scene(
         "model_count": len(models_manifest),
         "revision_number": 1,
     }
+
+
+def seed_builtin_forest_assets_and_scene() -> None:
+    """Seed builtin TreeGen plant GLBs and the Forest Glade (TreeGen) Public Scene on startup."""
+    from pathlib import Path
+    from sqlalchemy import text
+    from ..database import SessionLocal
+    from ..models import Asset, OwnerCredential
+
+    base_dir = Path(__file__).resolve().parent.parent / "builtin_assets" / "forest_public_scene"
+    manifest_path = base_dir / "manifest.json"
+    models_dir = base_dir / "assets" / "models"
+    if not manifest_path.exists() or not models_dir.exists():
+        return
+
+    db = SessionLocal()
+    try:
+        _ensure_asset_library_table(db)
+        cred = db.query(OwnerCredential).filter(OwnerCredential.revoked.is_(False)).first()
+        owner_id = cred.owner_id if cred is not None else "owner_builtin"
+
+        # 1. Ensure all builtin TreeGen GLB files exist in object storage and asset library
+        glb_meta: list[dict[str, Any]] = []
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for glb_file in sorted(models_dir.glob("*.glb")):
+            raw = glb_file.read_bytes()
+            digest = storage.sha256_bytes(raw)
+            if not storage.exists(digest):
+                storage.put_bytes(raw)
+            rel_path = f"assets/models/{glb_file.name}"
+            display_name = glb_file.stem
+            lib_id = f"lib_builtin_{display_name}"
+            existing_lib = db.execute(
+                text("SELECT id FROM inrealm_asset_library WHERE id = :id"),
+                {"id": lib_id},
+            ).fetchone()
+            if existing_lib is None:
+                db.execute(
+                    text("""
+                        INSERT INTO inrealm_asset_library (id, owner_id, name, filename, sha256, size_bytes, media_type, created_at)
+                        VALUES (:id, 'owner_builtin', :n, :fn, :sha, :sz, 'model/gltf-binary', :ts)
+                    """),
+                    {
+                        "id": lib_id,
+                        "n": display_name,
+                        "fn": glb_file.name,
+                        "sha": digest,
+                        "sz": len(raw),
+                        "ts": now_iso,
+                    },
+                )
+            glb_meta.append({
+                "path": rel_path,
+                "sha256": digest,
+                "size_bytes": len(raw),
+                "media_type": "model/gltf-binary",
+            })
+
+        # 2. Ensure the Forest Glade (TreeGen) Public Scene exists and is published
+        scene_id = "scene_forest_glade_treegen"
+        scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+        if scene is None:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(manifest.get("scene"), dict):
+                manifest["scene"]["id"] = scene_id
+            scene = Scene(
+                id=scene_id,
+                owner_id=owner_id,
+                title="Forest Glade (TreeGen)",
+                description="Pure forest_glade terrain combined with TreeGen GLB trees and grass.",
+                visibility="public",
+                status="published",
+                current_revision=1,
+            )
+            db.add(scene)
+            db.flush()
+            rev = SceneRevision(
+                scene_id=scene.id,
+                revision_number=1,
+                manifest_json=json.dumps(manifest, ensure_ascii=False),
+            )
+            db.add(rev)
+            db.flush()
+            for a in glb_meta:
+                db.add(Asset(
+                    id=new_opaque_id("ast_"),
+                    owner_id=owner_id,
+                    scene_id=scene.id,
+                    asset_path=a["path"],
+                    sha256=a["sha256"],
+                    size_bytes=a["size_bytes"],
+                    media_type=a["media_type"],
+                ))
+                db.add(RevisionAsset(
+                    revision_id=rev.id,
+                    asset_path=a["path"],
+                    sha256=a["sha256"],
+                    size_bytes=a["size_bytes"],
+                    media_type=a["media_type"],
+                ))
+        db.commit()
+    finally:
+        db.close()
 
 
 @router.delete("/scenes/{scene_id}")

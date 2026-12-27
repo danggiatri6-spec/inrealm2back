@@ -1,0 +1,3268 @@
+{
+  "format": "inrealm-scene-pack",
+  "formatVersion": 1,
+  "scene": {
+    "id": "forest_glade_treegen",
+    "title": "Forest Glade (TreeGen)"
+  },
+  "ground_type": "forest_glade",
+  "content": {
+    "models": [
+      {
+        "id": "plant_1",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -86.039,
+          -87.161,
+          6.249
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.96808,
+          -0.25063
+        ],
+        "scale": [
+          1.208,
+          1.208,
+          1.208
+        ]
+      },
+      {
+        "id": "plant_2",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -81.778,
+          -65.805,
+          7.05
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.56267,
+          0.82668
+        ],
+        "scale": [
+          1.128,
+          1.128,
+          1.128
+        ]
+      },
+      {
+        "id": "plant_3",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -87.028,
+          -56.824,
+          6.567
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.15699,
+          0.9876
+        ],
+        "scale": [
+          1.071,
+          1.071,
+          1.071
+        ]
+      },
+      {
+        "id": "plant_4",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -82.212,
+          -44.207,
+          6.452
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.64473,
+          -0.76441
+        ],
+        "scale": [
+          1.011,
+          1.011,
+          1.011
+        ]
+      },
+      {
+        "id": "plant_5",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -82.23,
+          -25.314,
+          8.179
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.41321,
+          -0.91064
+        ],
+        "scale": [
+          0.953,
+          0.953,
+          0.953
+        ]
+      },
+      {
+        "id": "plant_6",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -80.467,
+          -10.67,
+          9.977
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.98884,
+          -0.14898
+        ],
+        "scale": [
+          0.858,
+          0.858,
+          0.858
+        ]
+      },
+      {
+        "id": "plant_7",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -80.709,
+          3.231,
+          11.283
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.93578,
+          -0.35258
+        ],
+        "scale": [
+          1.055,
+          1.055,
+          1.055
+        ]
+      },
+      {
+        "id": "plant_8",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -79.764,
+          13.777,
+          12.372
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.41229,
+          0.91105
+        ],
+        "scale": [
+          0.964,
+          0.964,
+          0.964
+        ]
+      },
+      {
+        "id": "plant_9",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -84.479,
+          30.135,
+          13.966
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.5616,
+          -0.82741
+        ],
+        "scale": [
+          1.19,
+          1.19,
+          1.19
+        ]
+      },
+      {
+        "id": "plant_10",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -83.122,
+          41.112,
+          15.076
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.09573,
+          -0.99541
+        ],
+        "scale": [
+          1.158,
+          1.158,
+          1.158
+        ]
+      },
+      {
+        "id": "plant_11",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -80.304,
+          58.676,
+          15.493
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.84002,
+          0.54255
+        ],
+        "scale": [
+          0.897,
+          0.897,
+          0.897
+        ]
+      },
+      {
+        "id": "plant_12",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -80.973,
+          72.83,
+          14.282
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.80297,
+          -0.59601
+        ],
+        "scale": [
+          0.983,
+          0.983,
+          0.983
+        ]
+      },
+      {
+        "id": "plant_13",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -81.918,
+          86.008,
+          13.528
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.83235,
+          0.55424
+        ],
+        "scale": [
+          1.194,
+          1.194,
+          1.194
+        ]
+      },
+      {
+        "id": "plant_14",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -72.794,
+          -81.874,
+          6.461
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.9984,
+          0.0566
+        ],
+        "scale": [
+          0.903,
+          0.903,
+          0.903
+        ]
+      },
+      {
+        "id": "plant_15",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -73.702,
+          -66.617,
+          6.619
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.95838,
+          0.2855
+        ],
+        "scale": [
+          0.935,
+          0.935,
+          0.935
+        ]
+      },
+      {
+        "id": "plant_16",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -68.724,
+          -55.39,
+          6.106
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.94406,
+          -0.32979
+        ],
+        "scale": [
+          1.186,
+          1.186,
+          1.186
+        ]
+      },
+      {
+        "id": "plant_17",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -71.045,
+          -43.341,
+          6.213
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.98511,
+          -0.17194
+        ],
+        "scale": [
+          1.011,
+          1.011,
+          1.011
+        ]
+      },
+      {
+        "id": "plant_18",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -66.004,
+          -25.025,
+          7.862
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.42129,
+          -0.90692
+        ],
+        "scale": [
+          1.216,
+          1.216,
+          1.216
+        ]
+      },
+      {
+        "id": "plant_19",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -66.626,
+          -10.809,
+          9.563
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.69665,
+          -0.71741
+        ],
+        "scale": [
+          0.97,
+          0.97,
+          0.97
+        ]
+      },
+      {
+        "id": "plant_20",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -72.887,
+          3.827,
+          11.458
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.57289,
+          0.81963
+        ],
+        "scale": [
+          1.067,
+          1.067,
+          1.067
+        ]
+      },
+      {
+        "id": "plant_21",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -72.657,
+          11.069,
+          12.319
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.84435,
+          0.53578
+        ],
+        "scale": [
+          1.178,
+          1.178,
+          1.178
+        ]
+      },
+      {
+        "id": "plant_22",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -67.422,
+          31.728,
+          14.468
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.6495,
+          0.76036
+        ],
+        "scale": [
+          0.884,
+          0.884,
+          0.884
+        ]
+      },
+      {
+        "id": "plant_23",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -68.618,
+          41.875,
+          14.326
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.41524,
+          0.90971
+        ],
+        "scale": [
+          0.889,
+          0.889,
+          0.889
+        ]
+      },
+      {
+        "id": "plant_24",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -73.437,
+          54.999,
+          14.709
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.2289,
+          -0.97345
+        ],
+        "scale": [
+          0.914,
+          0.914,
+          0.914
+        ]
+      },
+      {
+        "id": "plant_25",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -66.988,
+          70.498,
+          15.193
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.74492,
+          -0.66715
+        ],
+        "scale": [
+          1.177,
+          1.177,
+          1.177
+        ]
+      },
+      {
+        "id": "plant_26",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -66.167,
+          85.995,
+          15.457
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0821,
+          0.99662
+        ],
+        "scale": [
+          1.197,
+          1.197,
+          1.197
+        ]
+      },
+      {
+        "id": "plant_27",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -52.44,
+          -81.572,
+          6.156
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.97064,
+          -0.24055
+        ],
+        "scale": [
+          1.04,
+          1.04,
+          1.04
+        ]
+      },
+      {
+        "id": "plant_28",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -56.82,
+          -73.744,
+          6.939
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.3216,
+          -0.94688
+        ],
+        "scale": [
+          1.157,
+          1.157,
+          1.157
+        ]
+      },
+      {
+        "id": "plant_29",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -58.057,
+          -60.411,
+          5.406
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99663,
+          -0.08205
+        ],
+        "scale": [
+          1.145,
+          1.145,
+          1.145
+        ]
+      },
+      {
+        "id": "plant_30",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -58.228,
+          -39.522,
+          5.745
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.19227,
+          0.98134
+        ],
+        "scale": [
+          1.152,
+          1.152,
+          1.152
+        ]
+      },
+      {
+        "id": "plant_31",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -54.404,
+          -28.629,
+          4.982
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.01956,
+          -0.99981
+        ],
+        "scale": [
+          1.059,
+          1.059,
+          1.059
+        ]
+      },
+      {
+        "id": "plant_32",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -52.844,
+          -10.692,
+          5.683
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.76916,
+          -0.63906
+        ],
+        "scale": [
+          1.279,
+          1.279,
+          1.279
+        ]
+      },
+      {
+        "id": "plant_33",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -60.077,
+          -4.269,
+          9.343
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.90155,
+          -0.43268
+        ],
+        "scale": [
+          0.897,
+          0.897,
+          0.897
+        ]
+      },
+      {
+        "id": "plant_34",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -59.722,
+          17.048,
+          10.915
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.68934,
+          -0.72444
+        ],
+        "scale": [
+          1.159,
+          1.159,
+          1.159
+        ]
+      },
+      {
+        "id": "plant_35",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -59.593,
+          27.058,
+          11.636
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.05466,
+          0.99851
+        ],
+        "scale": [
+          1.043,
+          1.043,
+          1.043
+        ]
+      },
+      {
+        "id": "plant_36",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -60.339,
+          39.373,
+          13.32
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.43841,
+          -0.89878
+        ],
+        "scale": [
+          1.335,
+          1.335,
+          1.335
+        ]
+      },
+      {
+        "id": "plant_37",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -55.817,
+          57.675,
+          11.841
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.31474,
+          -0.94918
+        ],
+        "scale": [
+          1.245,
+          1.245,
+          1.245
+        ]
+      },
+      {
+        "id": "plant_38",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -53.396,
+          67.954,
+          15.167
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.65738,
+          0.75356
+        ],
+        "scale": [
+          1.379,
+          1.379,
+          1.379
+        ]
+      },
+      {
+        "id": "plant_39",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -59.158,
+          88.141,
+          14.732
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.43796,
+          -0.899
+        ],
+        "scale": [
+          0.985,
+          0.985,
+          0.985
+        ]
+      },
+      {
+        "id": "plant_40",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -40.559,
+          -81.68,
+          5.179
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.97289,
+          0.23128
+        ],
+        "scale": [
+          1.14,
+          1.14,
+          1.14
+        ]
+      },
+      {
+        "id": "plant_41",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -38.48,
+          -67.973,
+          6.452
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.78507,
+          0.6194
+        ],
+        "scale": [
+          0.902,
+          0.902,
+          0.902
+        ]
+      },
+      {
+        "id": "plant_42",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -44.7,
+          -52.678,
+          2.591
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.77198,
+          -0.63565
+        ],
+        "scale": [
+          0.913,
+          0.913,
+          0.913
+        ]
+      },
+      {
+        "id": "plant_43",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -39.03,
+          -37.872,
+          0.157
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.18995,
+          -0.98179
+        ],
+        "scale": [
+          0.96,
+          0.96,
+          0.96
+        ]
+      },
+      {
+        "id": "plant_44",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -44.027,
+          -30.52,
+          1.074
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.95224,
+          -0.30534
+        ],
+        "scale": [
+          0.968,
+          0.968,
+          0.968
+        ]
+      },
+      {
+        "id": "plant_45",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -39.48,
+          -11.618,
+          0.331
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.24934,
+          -0.96842
+        ],
+        "scale": [
+          0.947,
+          0.947,
+          0.947
+        ]
+      },
+      {
+        "id": "plant_46",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -40.812,
+          2.7,
+          0.581
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.90842,
+          -0.41806
+        ],
+        "scale": [
+          0.973,
+          0.973,
+          0.973
+        ]
+      },
+      {
+        "id": "plant_47",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -40.251,
+          15.217,
+          0.52
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99652,
+          0.0834
+        ],
+        "scale": [
+          1.17,
+          1.17,
+          1.17
+        ]
+      },
+      {
+        "id": "plant_48",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -39.663,
+          29.025,
+          0.46
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.73524,
+          -0.67781
+        ],
+        "scale": [
+          1.162,
+          1.162,
+          1.162
+        ]
+      },
+      {
+        "id": "plant_49",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -44.552,
+          40.811,
+          2.359
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.82215,
+          0.56927
+        ],
+        "scale": [
+          1.153,
+          1.153,
+          1.153
+        ]
+      },
+      {
+        "id": "plant_50",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -43.419,
+          52.652,
+          8.125
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.86398,
+          0.50353
+        ],
+        "scale": [
+          0.913,
+          0.913,
+          0.913
+        ]
+      },
+      {
+        "id": "plant_51",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -43.491,
+          68.559,
+          14.531
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.03256,
+          0.99947
+        ],
+        "scale": [
+          0.931,
+          0.931,
+          0.931
+        ]
+      },
+      {
+        "id": "plant_52",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          -46.101,
+          86.312,
+          14.428
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.59141,
+          0.80637
+        ],
+        "scale": [
+          1.037,
+          1.037,
+          1.037
+        ]
+      },
+      {
+        "id": "plant_53",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -28.513,
+          -83.439,
+          6.095
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.08155,
+          -0.99667
+        ],
+        "scale": [
+          1.321,
+          1.321,
+          1.321
+        ]
+      },
+      {
+        "id": "plant_54",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -29.62,
+          -73.532,
+          6.189
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.37801,
+          0.9258
+        ],
+        "scale": [
+          1.178,
+          1.178,
+          1.178
+        ]
+      },
+      {
+        "id": "plant_55",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -29.735,
+          -59.584,
+          4.797
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.02484,
+          -0.99969
+        ],
+        "scale": [
+          1.194,
+          1.194,
+          1.194
+        ]
+      },
+      {
+        "id": "plant_56",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -26.584,
+          -37.701,
+          0.067
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.59577,
+          -0.80315
+        ],
+        "scale": [
+          0.91,
+          0.91,
+          0.91
+        ]
+      },
+      {
+        "id": "plant_57",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          -24.276,
+          -27.994,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.82536,
+          -0.5646
+        ],
+        "scale": [
+          0.831,
+          0.831,
+          0.831
+        ]
+      },
+      {
+        "id": "plant_58",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          -31.557,
+          24.443,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.07199,
+          0.99741
+        ],
+        "scale": [
+          0.951,
+          0.951,
+          0.951
+        ]
+      },
+      {
+        "id": "plant_59",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -29.881,
+          43.689,
+          1.873
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.86952,
+          0.4939
+        ],
+        "scale": [
+          1.176,
+          1.176,
+          1.176
+        ]
+      },
+      {
+        "id": "plant_60",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -29.598,
+          59.903,
+          12.182
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.14839,
+          -0.98893
+        ],
+        "scale": [
+          1.013,
+          1.013,
+          1.013
+        ]
+      },
+      {
+        "id": "plant_61",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -30.773,
+          69.649,
+          13.619
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99812,
+          -0.06133
+        ],
+        "scale": [
+          1.091,
+          1.091,
+          1.091
+        ]
+      },
+      {
+        "id": "plant_62",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -28.376,
+          83.645,
+          13.004
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99488,
+          0.10107
+        ],
+        "scale": [
+          0.929,
+          0.929,
+          0.929
+        ]
+      },
+      {
+        "id": "plant_63",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -17.152,
+          -86.649,
+          5.62
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99969,
+          -0.0248
+        ],
+        "scale": [
+          0.905,
+          0.905,
+          0.905
+        ]
+      },
+      {
+        "id": "plant_64",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -13.403,
+          -65.55,
+          5.639
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.98382,
+          0.17917
+        ],
+        "scale": [
+          1.159,
+          1.159,
+          1.159
+        ]
+      },
+      {
+        "id": "plant_65",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -14.554,
+          -58.94,
+          5.144
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.21223,
+          -0.97722
+        ],
+        "scale": [
+          0.899,
+          0.899,
+          0.899
+        ]
+      },
+      {
+        "id": "plant_66",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -15.103,
+          -43.164,
+          0.832
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.62626,
+          -0.77961
+        ],
+        "scale": [
+          1.257,
+          1.257,
+          1.257
+        ]
+      },
+      {
+        "id": "plant_67",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          -14.283,
+          -32.063,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.16614,
+          -0.9861
+        ],
+        "scale": [
+          1.202,
+          1.202,
+          1.202
+        ]
+      },
+      {
+        "id": "plant_68",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          -14.717,
+          32.248,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.25641,
+          0.96657
+        ],
+        "scale": [
+          1.107,
+          1.107,
+          1.107
+        ]
+      },
+      {
+        "id": "plant_69",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -10.076,
+          45.639,
+          3.035
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.23492,
+          0.97201
+        ],
+        "scale": [
+          1.067,
+          1.067,
+          1.067
+        ]
+      },
+      {
+        "id": "plant_70",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          -16.311,
+          59.46,
+          12.08
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.78144,
+          -0.62399
+        ],
+        "scale": [
+          1.335,
+          1.335,
+          1.335
+        ]
+      },
+      {
+        "id": "plant_71",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -16.662,
+          67.284,
+          13.387
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.75086,
+          0.66046
+        ],
+        "scale": [
+          1.119,
+          1.119,
+          1.119
+        ]
+      },
+      {
+        "id": "plant_72",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -18.157,
+          83.742,
+          12.766
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99865,
+          0.05203
+        ],
+        "scale": [
+          1.248,
+          1.248,
+          1.248
+        ]
+      },
+      {
+        "id": "plant_73",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -3.353,
+          -86.708,
+          5.071
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.11419,
+          -0.99346
+        ],
+        "scale": [
+          1.098,
+          1.098,
+          1.098
+        ]
+      },
+      {
+        "id": "plant_74",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          4.282,
+          -68.704,
+          5.704
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.02687,
+          -0.99964
+        ],
+        "scale": [
+          0.906,
+          0.906,
+          0.906
+        ]
+      },
+      {
+        "id": "plant_75",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          2.115,
+          -58.924,
+          5.728
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.97787,
+          -0.20923
+        ],
+        "scale": [
+          1.07,
+          1.07,
+          1.07
+        ]
+      },
+      {
+        "id": "plant_76",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -1.655,
+          -39.824,
+          0.303
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.96399,
+          0.26596
+        ],
+        "scale": [
+          1.215,
+          1.215,
+          1.215
+        ]
+      },
+      {
+        "id": "plant_77",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          -2.024,
+          -27.018,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.73307,
+          0.68015
+        ],
+        "scale": [
+          1.045,
+          1.045,
+          1.045
+        ]
+      },
+      {
+        "id": "plant_78",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          -1.416,
+          26.634,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.94777,
+          0.31894
+        ],
+        "scale": [
+          1.39,
+          1.39,
+          1.39
+        ]
+      },
+      {
+        "id": "plant_79",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          -4.182,
+          39.213,
+          0.387
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.12197,
+          -0.99253
+        ],
+        "scale": [
+          1.119,
+          1.119,
+          1.119
+        ]
+      },
+      {
+        "id": "plant_80",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          4.066,
+          55.761,
+          9.487
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.9847,
+          0.17423
+        ],
+        "scale": [
+          1.122,
+          1.122,
+          1.122
+        ]
+      },
+      {
+        "id": "plant_81",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          4.221,
+          68.121,
+          13.411
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.20584,
+          0.97859
+        ],
+        "scale": [
+          0.891,
+          0.891,
+          0.891
+        ]
+      },
+      {
+        "id": "plant_82",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          -1.928,
+          81.93,
+          12.37
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.29198,
+          0.95642
+        ],
+        "scale": [
+          1.212,
+          1.212,
+          1.212
+        ]
+      },
+      {
+        "id": "plant_83",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          13.529,
+          -83.248,
+          5.195
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.54613,
+          -0.8377
+        ],
+        "scale": [
+          0.902,
+          0.902,
+          0.902
+        ]
+      },
+      {
+        "id": "plant_84",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          15.684,
+          -66.494,
+          5.706
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.84673,
+          0.53202
+        ],
+        "scale": [
+          0.975,
+          0.975,
+          0.975
+        ]
+      },
+      {
+        "id": "plant_85",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          13.637,
+          -57.343,
+          5.52
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.90966,
+          -0.41536
+        ],
+        "scale": [
+          1.247,
+          1.247,
+          1.247
+        ]
+      },
+      {
+        "id": "plant_86",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          11.131,
+          -40.492,
+          0.415
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.64983,
+          -0.76008
+        ],
+        "scale": [
+          1.083,
+          1.083,
+          1.083
+        ]
+      },
+      {
+        "id": "plant_87",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          13.478,
+          -32.35,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99518,
+          0.09802
+        ],
+        "scale": [
+          1.222,
+          1.222,
+          1.222
+        ]
+      },
+      {
+        "id": "plant_88",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          14.385,
+          39.525,
+          0.409
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.70895,
+          -0.70526
+        ],
+        "scale": [
+          0.986,
+          0.986,
+          0.986
+        ]
+      },
+      {
+        "id": "plant_89",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          17.958,
+          59.838,
+          10.7
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99851,
+          -0.05456
+        ],
+        "scale": [
+          1.105,
+          1.105,
+          1.105
+        ]
+      },
+      {
+        "id": "plant_90",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          16.322,
+          65.735,
+          12.76
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.86549,
+          0.50093
+        ],
+        "scale": [
+          1.003,
+          1.003,
+          1.003
+        ]
+      },
+      {
+        "id": "plant_91",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          17.712,
+          87.198,
+          9.33
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.26578,
+          -0.96403
+        ],
+        "scale": [
+          0.988,
+          0.988,
+          0.988
+        ]
+      },
+      {
+        "id": "plant_92",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          24.812,
+          -85.26,
+          4.082
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.23312,
+          -0.97245
+        ],
+        "scale": [
+          1.112,
+          1.112,
+          1.112
+        ]
+      },
+      {
+        "id": "plant_93",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          32.368,
+          -66.86,
+          4.363
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.5014,
+          0.86521
+        ],
+        "scale": [
+          0.891,
+          0.891,
+          0.891
+        ]
+      },
+      {
+        "id": "plant_94",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          29.431,
+          -53.501,
+          3.675
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.04795,
+          0.99885
+        ],
+        "scale": [
+          0.898,
+          0.898,
+          0.898
+        ]
+      },
+      {
+        "id": "plant_95",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          27.713,
+          -45.501,
+          1.536
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.83282,
+          0.55354
+        ],
+        "scale": [
+          0.951,
+          0.951,
+          0.951
+        ]
+      },
+      {
+        "id": "plant_96",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          30.797,
+          -26.917,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.39656,
+          -0.91801
+        ],
+        "scale": [
+          1.319,
+          1.319,
+          1.319
+        ]
+      },
+      {
+        "id": "plant_97",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          28.79,
+          -4.363,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.10279,
+          -0.9947
+        ],
+        "scale": [
+          1.094,
+          1.094,
+          1.094
+        ]
+      },
+      {
+        "id": "plant_98",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          30.122,
+          17.332,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.07554,
+          -0.99714
+        ],
+        "scale": [
+          1.112,
+          1.112,
+          1.112
+        ]
+      },
+      {
+        "id": "plant_99",
+        "name": "treegen_grass",
+        "asset": "assets/models/treegen_grass.glb",
+        "position": [
+          28.637,
+          32.205,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.55161,
+          0.8341
+        ],
+        "scale": [
+          1.092,
+          1.092,
+          1.092
+        ]
+      },
+      {
+        "id": "plant_100",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          28.024,
+          39.174,
+          0.314
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.20045,
+          -0.9797
+        ],
+        "scale": [
+          1.093,
+          1.093,
+          1.093
+        ]
+      },
+      {
+        "id": "plant_101",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          27.067,
+          53.716,
+          6.881
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.69876,
+          0.71536
+        ],
+        "scale": [
+          0.877,
+          0.877,
+          0.877
+        ]
+      },
+      {
+        "id": "plant_102",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          24.686,
+          66.305,
+          11.226
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.02402,
+          -0.99971
+        ],
+        "scale": [
+          0.922,
+          0.922,
+          0.922
+        ]
+      },
+      {
+        "id": "plant_103",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          29.888,
+          83.406,
+          7.637
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.2773,
+          0.96078
+        ],
+        "scale": [
+          1.237,
+          1.237,
+          1.237
+        ]
+      },
+      {
+        "id": "plant_104",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          41.093,
+          -87.334,
+          1.801
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.9188,
+          0.39472
+        ],
+        "scale": [
+          1.278,
+          1.278,
+          1.278
+        ]
+      },
+      {
+        "id": "plant_105",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          45.629,
+          -71.627,
+          1.612
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.91699,
+          0.3989
+        ],
+        "scale": [
+          0.993,
+          0.993,
+          0.993
+        ]
+      },
+      {
+        "id": "plant_106",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          43.852,
+          -51.937,
+          2.492
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.82587,
+          -0.56386
+        ],
+        "scale": [
+          0.879,
+          0.879,
+          0.879
+        ]
+      },
+      {
+        "id": "plant_107",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          44.151,
+          -44.046,
+          0.87
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.6434,
+          -0.76553
+        ],
+        "scale": [
+          1.066,
+          1.066,
+          1.066
+        ]
+      },
+      {
+        "id": "plant_108",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          44.161,
+          -23.943,
+          1.088
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.87499,
+          0.48415
+        ],
+        "scale": [
+          0.95,
+          0.95,
+          0.95
+        ]
+      },
+      {
+        "id": "plant_109",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          41.702,
+          -11.347,
+          0.633
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.56957,
+          -0.82194
+        ],
+        "scale": [
+          0.926,
+          0.926,
+          0.926
+        ]
+      },
+      {
+        "id": "plant_110",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          45.224,
+          1.259,
+          1.667
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.49277,
+          0.87016
+        ],
+        "scale": [
+          0.909,
+          0.909,
+          0.909
+        ]
+      },
+      {
+        "id": "plant_111",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          45.161,
+          13.978,
+          1.668
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.67568,
+          -0.7372
+        ],
+        "scale": [
+          0.954,
+          0.954,
+          0.954
+        ]
+      },
+      {
+        "id": "plant_112",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          40.765,
+          27.217,
+          0.516
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.05016,
+          -0.99874
+        ],
+        "scale": [
+          1.089,
+          1.089,
+          1.089
+        ]
+      },
+      {
+        "id": "plant_113",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          44.416,
+          39.08,
+          1.614
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.60363,
+          0.79726
+        ],
+        "scale": [
+          1.079,
+          1.079,
+          1.079
+        ]
+      },
+      {
+        "id": "plant_114",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          38.965,
+          55.92,
+          7.331
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99978,
+          0.02115
+        ],
+        "scale": [
+          1.034,
+          1.034,
+          1.034
+        ]
+      },
+      {
+        "id": "plant_115",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          44.973,
+          68.596,
+          8.586
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.92739,
+          -0.3741
+        ],
+        "scale": [
+          1.121,
+          1.121,
+          1.121
+        ]
+      },
+      {
+        "id": "plant_116",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          44.356,
+          82.213,
+          6.625
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.48673,
+          0.87355
+        ],
+        "scale": [
+          1.015,
+          1.015,
+          1.015
+        ]
+      },
+      {
+        "id": "plant_117",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          53.17,
+          -84.426,
+          1.107
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.25612,
+          -0.96664
+        ],
+        "scale": [
+          0.87,
+          0.87,
+          0.87
+        ]
+      },
+      {
+        "id": "plant_118",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          57.278,
+          -70.485,
+          1.897
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.57589,
+          -0.81753
+        ],
+        "scale": [
+          1.246,
+          1.246,
+          1.246
+        ]
+      },
+      {
+        "id": "plant_119",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          52.769,
+          -52.204,
+          2.093
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.94158,
+          0.33678
+        ],
+        "scale": [
+          0.905,
+          0.905,
+          0.905
+        ]
+      },
+      {
+        "id": "plant_120",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          56.213,
+          -42.309,
+          2.777
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.83724,
+          0.54683
+        ],
+        "scale": [
+          1.201,
+          1.201,
+          1.201
+        ]
+      },
+      {
+        "id": "plant_121",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          51.805,
+          -29.739,
+          2.806
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.66586,
+          0.74607
+        ],
+        "scale": [
+          0.946,
+          0.946,
+          0.946
+        ]
+      },
+      {
+        "id": "plant_122",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          57.766,
+          -15.002,
+          3.985
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.78733,
+          -0.61654
+        ],
+        "scale": [
+          1.16,
+          1.16,
+          1.16
+        ]
+      },
+      {
+        "id": "plant_123",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          60.342,
+          -1.636,
+          4.753
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.44061,
+          -0.8977
+        ],
+        "scale": [
+          0.943,
+          0.943,
+          0.943
+        ]
+      },
+      {
+        "id": "plant_124",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          56.539,
+          10.616,
+          5.086
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.85806,
+          -0.51355
+        ],
+        "scale": [
+          1.172,
+          1.172,
+          1.172
+        ]
+      },
+      {
+        "id": "plant_125",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          55.248,
+          29.531,
+          5.194
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.44478,
+          -0.89564
+        ],
+        "scale": [
+          1.091,
+          1.091,
+          1.091
+        ]
+      },
+      {
+        "id": "plant_126",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          59.117,
+          41.647,
+          6.105
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.92666,
+          0.3759
+        ],
+        "scale": [
+          1.098,
+          1.098,
+          1.098
+        ]
+      },
+      {
+        "id": "plant_127",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          57.329,
+          52.587,
+          5.957
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.92666,
+          -0.37589
+        ],
+        "scale": [
+          1.005,
+          1.005,
+          1.005
+        ]
+      },
+      {
+        "id": "plant_128",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          55.378,
+          70.807,
+          6.858
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.13759,
+          0.99049
+        ],
+        "scale": [
+          1.137,
+          1.137,
+          1.137
+        ]
+      },
+      {
+        "id": "plant_129",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          53.339,
+          83.845,
+          6.039
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99832,
+          0.05795
+        ],
+        "scale": [
+          1.11,
+          1.11,
+          1.11
+        ]
+      },
+      {
+        "id": "plant_130",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          68.701,
+          -79.837,
+          1.554
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.76645,
+          -0.64231
+        ],
+        "scale": [
+          0.934,
+          0.934,
+          0.934
+        ]
+      },
+      {
+        "id": "plant_131",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          66.315,
+          -69.725,
+          1.789
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99987,
+          -0.01589
+        ],
+        "scale": [
+          1.234,
+          1.234,
+          1.234
+        ]
+      },
+      {
+        "id": "plant_132",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          72.715,
+          -59.413,
+          0.971
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.1579,
+          -0.98745
+        ],
+        "scale": [
+          1.19,
+          1.19,
+          1.19
+        ]
+      },
+      {
+        "id": "plant_133",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          68.597,
+          -39.811,
+          1.206
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.99453,
+          -0.10449
+        ],
+        "scale": [
+          1.261,
+          1.261,
+          1.261
+        ]
+      },
+      {
+        "id": "plant_134",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          65.777,
+          -29.807,
+          2.196
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.97237,
+          -0.23343
+        ],
+        "scale": [
+          0.886,
+          0.886,
+          0.886
+        ]
+      },
+      {
+        "id": "plant_135",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          66.429,
+          -15.433,
+          3.075
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.32063,
+          0.94721
+        ],
+        "scale": [
+          0.997,
+          0.997,
+          0.997
+        ]
+      },
+      {
+        "id": "plant_136",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          71.508,
+          1.607,
+          3.469
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.53048,
+          0.8477
+        ],
+        "scale": [
+          1.083,
+          1.083,
+          1.083
+        ]
+      },
+      {
+        "id": "plant_137",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          69.171,
+          11.887,
+          4.496
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.92301,
+          -0.38478
+        ],
+        "scale": [
+          0.998,
+          0.998,
+          0.998
+        ]
+      },
+      {
+        "id": "plant_138",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          67.248,
+          29.972,
+          5.773
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.69389,
+          0.72008
+        ],
+        "scale": [
+          1.235,
+          1.235,
+          1.235
+        ]
+      },
+      {
+        "id": "plant_139",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          72.092,
+          41.582,
+          5.644
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.83698,
+          -0.54723
+        ],
+        "scale": [
+          0.898,
+          0.898,
+          0.898
+        ]
+      },
+      {
+        "id": "plant_140",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          70.496,
+          59.15,
+          5.541
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.97806,
+          -0.20832
+        ],
+        "scale": [
+          1.384,
+          1.384,
+          1.384
+        ]
+      },
+      {
+        "id": "plant_141",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          73.243,
+          67.103,
+          5.349
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.93264,
+          0.36082
+        ],
+        "scale": [
+          0.925,
+          0.925,
+          0.925
+        ]
+      },
+      {
+        "id": "plant_142",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          73.426,
+          81.112,
+          5.462
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.61483,
+          -0.78866
+        ],
+        "scale": [
+          1.257,
+          1.257,
+          1.257
+        ]
+      },
+      {
+        "id": "plant_143",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          80.246,
+          -82.008,
+          1.588
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.78133,
+          -0.62412
+        ],
+        "scale": [
+          1.082,
+          1.082,
+          1.082
+        ]
+      },
+      {
+        "id": "plant_144",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          87.027,
+          -68.227,
+          0.008
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.49361,
+          -0.86968
+        ],
+        "scale": [
+          1.012,
+          1.012,
+          1.012
+        ]
+      },
+      {
+        "id": "plant_145",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          87.373,
+          -53.5,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.57263,
+          -0.81982
+        ],
+        "scale": [
+          0.942,
+          0.942,
+          0.942
+        ]
+      },
+      {
+        "id": "plant_146",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          84.367,
+          -41.161,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.30772,
+          -0.95148
+        ],
+        "scale": [
+          0.96,
+          0.96,
+          0.96
+        ]
+      },
+      {
+        "id": "plant_147",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          80.184,
+          -31.408,
+          0.519
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.07731,
+          0.99701
+        ],
+        "scale": [
+          1.04,
+          1.04,
+          1.04
+        ]
+      },
+      {
+        "id": "plant_148",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          82.447,
+          -10.708,
+          0.138
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.92238,
+          0.38629
+        ],
+        "scale": [
+          1.246,
+          1.246,
+          1.246
+        ]
+      },
+      {
+        "id": "plant_149",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          80.221,
+          4.366,
+          2.549
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.85137,
+          0.52457
+        ],
+        "scale": [
+          0.887,
+          0.887,
+          0.887
+        ]
+      },
+      {
+        "id": "plant_150",
+        "name": "treegen_birch",
+        "asset": "assets/models/treegen_birch.glb",
+        "position": [
+          80.611,
+          13.471,
+          2.503
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.49611,
+          -0.86826
+        ],
+        "scale": [
+          0.897,
+          0.897,
+          0.897
+        ]
+      },
+      {
+        "id": "plant_151",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          79.639,
+          23.633,
+          2.674
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.7252,
+          -0.68854
+        ],
+        "scale": [
+          1.135,
+          1.135,
+          1.135
+        ]
+      },
+      {
+        "id": "plant_152",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          84.176,
+          40.062,
+          3.965
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.94749,
+          -0.31979
+        ],
+        "scale": [
+          1.149,
+          1.149,
+          1.149
+        ]
+      },
+      {
+        "id": "plant_153",
+        "name": "treegen_pine",
+        "asset": "assets/models/treegen_pine.glb",
+        "position": [
+          87.698,
+          52.964,
+          2.854
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.94622,
+          -0.32351
+        ],
+        "scale": [
+          1.21,
+          1.21,
+          1.21
+        ]
+      },
+      {
+        "id": "plant_154",
+        "name": "treegen_spruce",
+        "asset": "assets/models/treegen_spruce.glb",
+        "position": [
+          87.209,
+          66.801,
+          3.452
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.48734,
+          0.87321
+        ],
+        "scale": [
+          0.875,
+          0.875,
+          0.875
+        ]
+      },
+      {
+        "id": "plant_155",
+        "name": "treegen_shrub",
+        "asset": "assets/models/treegen_shrub.glb",
+        "position": [
+          82.928,
+          87.637,
+          4.647
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.9198,
+          -0.3924
+        ],
+        "scale": [
+          1.196,
+          1.196,
+          1.196
+        ]
+      }
+    ]
+  }
+}
