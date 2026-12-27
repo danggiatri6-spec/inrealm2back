@@ -1006,10 +1006,14 @@ def _get_allowed_avatar_row(db: Session, identity: SLIdentity) -> InRealmSceneAl
     target = _compact_avatar_name(identity.username)
     if not target:
         return None
-    for row in db.query(InRealmSceneAllowedAvatar).all():
-        if _compact_avatar_name(row.avatar_name) == target:
-            return row
-    return None
+    matches = [
+        row for row in db.query(InRealmSceneAllowedAvatar).all()
+        if _compact_avatar_name(row.avatar_name) == target
+    ]
+    if not matches:
+        return None
+    matches.sort(key=lambda r: (int(r.paid_balance_linden or 0), int(r.max_concurrent_scenes or 1)), reverse=True)
+    return matches[0]
 
 
 TRIAL_DURATION_SEC = 5 * 60
@@ -2278,7 +2282,18 @@ def record_direct_viewer_pay(
     from sqlalchemy import text
 
     avatar_name = (identity.username or identity.avatar_uuid).strip()
-    row = _get_allowed_avatar_row(db, identity)
+    target_compact = _compact_avatar_name(avatar_name)
+    matching_rows = [
+        r for r in db.query(InRealmSceneAllowedAvatar).all()
+        if target_compact and _compact_avatar_name(r.avatar_name) == target_compact
+    ]
+    matching_rows.sort(key=lambda r: (int(r.paid_balance_linden or 0), int(r.max_concurrent_scenes or 1)), reverse=True)
+    row = matching_rows[0] if matching_rows else None
+    if row is not None and len(matching_rows) > 1:
+        for dup in matching_rows[1:]:
+            row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(dup.paid_balance_linden or 0)
+            row.max_concurrent_scenes = max(int(row.max_concurrent_scenes or 1), int(dup.max_concurrent_scenes or 1))
+            db.delete(dup)
     gw_id = _avatar_gateway_id(db, identity)
     active_count = (
         db.query(RegionBinding)
