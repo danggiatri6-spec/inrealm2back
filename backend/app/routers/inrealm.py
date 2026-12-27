@@ -2343,6 +2343,34 @@ def record_direct_viewer_pay(
     }
 
 
+@router.get("/viewer-key/auto-sync")
+def auto_sync_paid_viewer_key(
+    x_sl_avatar_uuid: str | None = Header(default=None, alias="X-InRealm-SL-Avatar-UUID"),
+    x_sl_username: str | None = Header(default=None, alias="X-InRealm-SL-Username"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Auto-recover Viewer Key for already-paid/authorized avatars (strictly 403 for unpaid accounts)."""
+    raw_uuid = (x_sl_avatar_uuid or "").strip()
+    raw_user = (x_sl_username or "").strip()
+    if len(raw_uuid) < 8 or not raw_user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing SL avatar identity headers")
+    identity = SLIdentity(avatar_uuid=raw_uuid, username=raw_user)
+    if not _avatar_is_paid(db, identity):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Avatar is not authorized or has not paid yet. Use Pay for This Parcel to unlock.",
+        )
+    row = _get_allowed_avatar_row(db, identity)
+    viewer_key = os.getenv("INREALM_VIEWER_SECRET", "").strip()
+    return {
+        "ok": True,
+        "authorized": True,
+        "avatar_name": row.avatar_name if row is not None else raw_user,
+        "paid_balance_linden": int(row.paid_balance_linden or 0) if row is not None else 0,
+        "viewer_key": viewer_key,
+    }
+
+
 class SavePrivateSceneRequest(BaseModel):
     title: str = Field(min_length=1, max_length=128)
     source_scene_id: str = Field(default="", max_length=128)
