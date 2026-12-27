@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ErrorBody(BaseModel):
@@ -160,8 +160,29 @@ class BindingCreate(BaseModel):
     anchor_x: float = 0.0
     anchor_y: float = 0.0
     anchor_z: float = 0.0
+    placement_mode: str = Field(default="parcel_center", pattern=r"^(parcel_center|manual_anchor)$")
+    offset: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
+    rotation_yaw_deg: float = Field(default=0.0, ge=-360.0, le=360.0)
+    elevation_mode: str = Field(default="parcel_ground", pattern=r"^(parcel_ground|fixed_altitude)$")
+    fixed_altitude_m: float | None = Field(default=None, ge=-1000.0, le=4096.0)
     hide_outside_parcel: bool = True
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def validate_scene_root_fields(self) -> BindingCreate:
+        import math
+        if any(not math.isfinite(v) for v in self.offset):
+            raise ValueError("offset values must be finite numbers")
+        if not math.isfinite(self.rotation_yaw_deg):
+            raise ValueError("rotation_yaw_deg must be finite")
+        if self.elevation_mode == "fixed_altitude" and self.fixed_altitude_m is None:
+            if self.placement_mode == "manual_anchor":
+                self.fixed_altitude_m = self.anchor_z
+            else:
+                raise ValueError("fixed_altitude_m is required when elevation_mode is fixed_altitude")
+        if self.fixed_altitude_m is not None and not math.isfinite(self.fixed_altitude_m):
+            raise ValueError("fixed_altitude_m must be finite")
+        return self
 
 
 class BindingUpdate(BaseModel):
@@ -171,8 +192,24 @@ class BindingUpdate(BaseModel):
     anchor_x: float | None = None
     anchor_y: float | None = None
     anchor_z: float | None = None
+    placement_mode: str | None = Field(default=None, pattern=r"^(parcel_center|manual_anchor)$")
+    offset: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    rotation_yaw_deg: float | None = Field(default=None, ge=-360.0, le=360.0)
+    elevation_mode: str | None = Field(default=None, pattern=r"^(parcel_ground|fixed_altitude)$")
+    fixed_altitude_m: float | None = Field(default=None, ge=-1000.0, le=4096.0)
     hide_outside_parcel: bool | None = None
     enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_scene_root_update(self) -> BindingUpdate:
+        import math
+        if self.offset is not None and any(not math.isfinite(v) for v in self.offset):
+            raise ValueError("offset values must be finite numbers")
+        if self.rotation_yaw_deg is not None and not math.isfinite(self.rotation_yaw_deg):
+            raise ValueError("rotation_yaw_deg must be finite")
+        if self.fixed_altitude_m is not None and not math.isfinite(self.fixed_altitude_m):
+            raise ValueError("fixed_altitude_m must be finite")
+        return self
 
 
 class BindingOut(BaseModel):
@@ -185,6 +222,11 @@ class BindingOut(BaseModel):
     anchor_x: float
     anchor_y: float
     anchor_z: float
+    placement_mode: str = "parcel_center"
+    offset: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    rotation_yaw_deg: float = 0.0
+    elevation_mode: str = "parcel_ground"
+    fixed_altitude_m: float | None = None
     hide_outside_parcel: bool
     enabled: bool
     active_rezzer_scene: str = ""
@@ -230,6 +272,23 @@ class RezzerSyncResponse(BaseModel):
     message: str = "" 
 
 
+class BaseSceneCreateRequest(BaseModel):
+    ground_type: Literal[
+        "ocean",
+        "swiss_meadow",
+        "swiss_alpine",
+        "snow_alpine",
+        "stream_valley",
+        "desert_dunes",
+        "autumn_plains",
+        "forest_glade",
+        "desert",
+        "snow",
+    ] = "ocean"
+    sky_preset: Literal["sky1", "sky2", "sky3", "sky4"] = "sky1"
+    publish_now: bool = False
+
+
 class RegionSceneLayerOut(BaseModel):
     binding_id: int
     scene_id: str
@@ -238,13 +297,15 @@ class RegionSceneLayerOut(BaseModel):
     parcel_id: str
     anchor_position: list[float]
     placement_mode: str = "parcel_center"
-    offset: list[float] = [0.0, 0.0, 0.0]
+    offset: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     rotation_yaw_deg: float = 0.0
     elevation_mode: str = "parcel_ground"
     fixed_altitude_m: float | None = None
-    env_settings: dict[str, Any] = {}
     audio_stream_url: str = ""
     hide_outside_parcel: bool
+    ground_type: str = "ocean"
+    ocean_enabled: bool = True
+    env_settings: dict[str, Any] = Field(default_factory=dict)
     manifest: dict[str, Any]
     assets: list[AssetGrantOut]
 

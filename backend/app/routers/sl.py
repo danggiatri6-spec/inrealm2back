@@ -217,6 +217,11 @@ def list_region_scenes(
                 )
             )
 
+        manifest_data = json.loads(rev.manifest_json)
+        ground_type = str(manifest_data.get("ground_type") or "ocean")
+        ocean_enabled = bool(manifest_data.get("ocean_enabled", ground_type == "ocean"))
+        env_settings = manifest_data.get("env_settings") if isinstance(manifest_data.get("env_settings"), dict) else {}
+
         layers.append(
             RegionSceneLayerOut(
                 binding_id=b.id,
@@ -230,10 +235,12 @@ def list_region_scenes(
                 rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
                 elevation_mode=b.elevation_mode or "parcel_ground",
                 fixed_altitude_m=b.fixed_altitude_m,
-                env_settings=(json.loads(rev.manifest_json).get("env_settings") or {}),
-                audio_stream_url=(json.loads(rev.manifest_json).get("audio_stream_url") or ""),
+                audio_stream_url=(manifest_data.get("audio_stream_url") or ""),
                 hide_outside_parcel=b.hide_outside_parcel,
-                manifest=json.loads(rev.manifest_json),
+                ground_type=ground_type,
+                ocean_enabled=ocean_enabled,
+                env_settings=env_settings,
+                manifest=manifest_data,
                 assets=assets,
             )
         )
@@ -245,6 +252,108 @@ def list_region_scenes(
     gateway.last_layer_count = len(layers)
     db.add(gateway)
     db.commit()
+    return {"region_name": region_name, "layers": layers}
+
+
+@public_router.get("/region-scenes")
+def list_public_region_scenes(
+    region_name: str = "",
+    region_corner: str = "",
+    db: Session = Depends(get_db),
+):
+    """Return enabled, published, public InRealm Mode layers for a Region without requiring a gateway token."""
+    from ..config import ASSET_GRANT_TTL, PUBLIC_BASE_URL
+    from ..models import AssetGrant, RevisionAsset
+    from ..schemas import AssetGrantOut, RegionSceneLayerOut
+
+    candidates = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.enabled.is_(True))
+        .order_by(RegionBinding.id.asc())
+        .all()
+    )
+    requested_corner = _normalize_region_corner(region_corner)
+    layers: list[RegionSceneLayerOut] = []
+
+    for b in candidates:
+        b_name = b.region_name.strip()
+        b_corner = b.region_corner.strip()
+        if region_name.strip() and b_name and b_name.casefold() != region_name.strip().casefold():
+            continue
+        if region_corner.strip() and b_corner and _normalize_region_corner(b_corner) != requested_corner:
+            continue
+
+        scene = db.query(Scene).filter(Scene.id == b.scene_id).one_or_none()
+        if not scene or scene.status != "published" or scene.visibility not in {"unlisted", "public"}:
+            continue
+        if scene.current_revision < 1:
+            continue
+
+        rev = (
+            db.query(SceneRevision)
+            .filter(
+                SceneRevision.scene_id == scene.id,
+                SceneRevision.revision_number == scene.current_revision,
+            )
+            .one_or_none()
+        )
+        if not rev:
+            continue
+
+        links = db.query(RevisionAsset).filter(RevisionAsset.revision_id == rev.id).all()
+        assets: list[AssetGrantOut] = []
+        for link in links:
+            raw_grant = new_opaque_id("gr_", 20)
+            db.add(
+                AssetGrant(
+                    id=new_opaque_id("ag_"),
+                    grant_hash=hash_token(raw_grant),
+                    scene_id=scene.id,
+                    revision_number=scene.current_revision,
+                    asset_path=link.asset_path,
+                    sha256=link.sha256,
+                    gateway_id=b.gateway_id,
+                    expires_at=datetime.now(timezone.utc) + timedelta(seconds=ASSET_GRANT_TTL * 3),
+                )
+            )
+            assets.append(
+                AssetGrantOut(
+                    path=link.asset_path,
+                    sha256=link.sha256,
+                    url=f"{PUBLIC_BASE_URL}/api/v1/delivery/assets/{raw_grant}",
+                    media_type=link.media_type,
+                )
+            )
+
+        manifest_data = json.loads(rev.manifest_json)
+        ground_type = str(manifest_data.get("ground_type") or "ocean")
+        ocean_enabled = bool(manifest_data.get("ocean_enabled", ground_type == "ocean"))
+        env_settings = manifest_data.get("env_settings") if isinstance(manifest_data.get("env_settings"), dict) else {}
+
+        layers.append(
+            RegionSceneLayerOut(
+                binding_id=b.id,
+                scene_id=scene.id,
+                title=scene.title,
+                revision_number=scene.current_revision,
+                parcel_id=b.parcel_id,
+                anchor_position=[b.anchor_x, b.anchor_y, b.anchor_z],
+                placement_mode=b.placement_mode or "parcel_center",
+                offset=[b.offset_x or 0.0, b.offset_y or 0.0, b.offset_z or 0.0],
+                rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
+                elevation_mode=b.elevation_mode or "parcel_ground",
+                fixed_altitude_m=b.fixed_altitude_m,
+                hide_outside_parcel=b.hide_outside_parcel,
+                ground_type=ground_type,
+                ocean_enabled=ocean_enabled,
+                env_settings=env_settings,
+                manifest=manifest_data,
+                assets=assets,
+            )
+        )
+
+    if layers:
+        db.commit()
     return {"region_name": region_name, "layers": layers}
 
 
@@ -339,6 +448,8 @@ def list_public_region_scenes(
                 env_settings=env_settings_obj,
                 audio_stream_url=audio_url_str,
                 hide_outside_parcel=b.hide_outside_parcel,
+                ground_type=str(manifest_obj.get("ground_type") or "ocean"),
+                ocean_enabled=bool(manifest_obj.get("ocean_enabled", str(manifest_obj.get("ground_type") or "ocean") == "ocean")),
                 manifest=manifest_obj,
                 assets=assets,
             )
