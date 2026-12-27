@@ -5,7 +5,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import update
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ..config import MAX_ASSET_BYTES
 from ..database import get_db
 from ..models import Asset, RevisionAsset, Scene, SceneAvatarGrant, SceneRevision
-from ..schemas import AssetIntegrityAuditIn, AssetIntegrityAuditOut, AssetIntegrityAuditItem, AssetRepairOut, BaseSceneCreateRequest, RevisionCompareOut, RevisionCreate, RevisionOut, SceneAssetInventoryOut, SceneAssetOut, SceneCreate, SceneOut, SceneUpdate
+from ..schemas import AssetIntegrityAuditIn, AssetIntegrityAuditOut, AssetIntegrityAuditItem, AssetRepairOut, RevisionCompareOut, RevisionCreate, RevisionOut, SceneAssetInventoryOut, SceneAssetOut, SceneCreate, SceneOut, SceneUpdate
 from ..security import new_opaque_id, require_owner
 from .owners import require_provisioning_key
 from .. import storage
@@ -1144,156 +1144,6 @@ def delete_scene(
     db.commit()
     return Response(status_code=204)
 
-_BASE_SKY_PRESETS: dict[str, dict[str, Any]] = {
-    "sky1": {
-        "sun": 0.66,
-        "sun_azim": 38.0,
-        "cloud": 0.68,
-        "stars": 0.30,
-        "aurora": 0.0,
-        "weather_mode": 0,
-        "zenith_rgb": [0.08, 0.26, 0.58],
-        "horizon_rgb": [0.42, 0.62, 0.78],
-        "sun_rgb": [1.0, 0.95, 0.86],
-    },
-    "sky2": {
-        "sun": 0.20,
-        "sun_azim": 25.0,
-        "cloud": 0.72,
-        "stars": 0.40,
-        "aurora": 0.0,
-        "weather_mode": 0,
-        "zenith_rgb": [0.14, 0.30, 0.62],
-        "horizon_rgb": [0.86, 0.64, 0.50],
-        "sun_rgb": [1.0, 0.82, 0.62],
-    },
-    "sky3": {
-        "sun": 0.06,
-        "sun_azim": 140.0,
-        "cloud": 0.80,
-        "stars": 0.85,
-        "aurora": 0.0,
-        "weather_mode": 0,
-        "zenith_rgb": [0.12, 0.18, 0.42],
-        "horizon_rgb": [0.84, 0.44, 0.28],
-        "sun_rgb": [1.0, 0.62, 0.34],
-    },
-    "sky4": {
-        "sun": -0.24,
-        "sun_azim": 48.0,
-        "cloud": 0.28,
-        "stars": 1.45,
-        "aurora": 1.05,
-        "weather_mode": 0,
-        "zenith_rgb": [0.015, 0.030, 0.095],
-        "horizon_rgb": [0.055, 0.095, 0.180],
-        "sun_rgb": [0.72, 0.80, 0.94],
-    },
-}
-
-_GROUND_BIOME_MAP: dict[str, int] = {
-    "ocean": 0,
-    "swiss_meadow": 4,
-    "swiss_alpine": 5,
-    "snow_alpine": 6,
-    "snow": 6,
-    "stream_valley": 7,
-    "desert_dunes": 8,
-    "desert": 8,
-    "autumn_plains": 9,
-    "forest_glade": 10,
-}
-
-
-@router.post("/{scene_id}/base-scene", response_model=RevisionOut, status_code=201)
-def create_base_scene_revision(
-    scene_id: str,
-    body: BaseSceneCreateRequest,
-    owner_id: Annotated[str, Depends(require_owner)],
-    db: Session = Depends(get_db),
-) -> RevisionOut:
-    """Create a Base Scene revision from Ground (Ocean/Swiss Grass/Swiss Slopes/Desert/Snow) + Sky preset."""
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
-    if scene is None:
-        raise HTTPException(status_code=404, detail="Scene not found")
-
-    try:
-        from packages.scene_pack.inrealm_scene_pack import validate_manifest
-    except ImportError as exc:
-        raise HTTPException(status_code=503, detail="Scene Pack validator is unavailable") from exc
-
-    previous_rev = scene.current_revision
-    next_rev = previous_rev + 1
-    now = datetime.now(timezone.utc)
-    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    created_iso = scene.created_at.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    core_manifest: dict[str, Any] = {
-        "format": "inrealm-scene-pack",
-        "formatVersion": 1,
-        "scene": {
-            "id": scene_id,
-            "title": scene.title,
-            "createdAt": created_iso,
-            "updatedAt": now_iso,
-        },
-        "content": {
-            "models": [],
-        },
-    }
-    validate_manifest(core_manifest)
-
-    sky_cfg = dict(_BASE_SKY_PRESETS.get(body.sky_preset, _BASE_SKY_PRESETS["sky1"]))
-    env_settings: dict[str, Any] = {
-        **sky_cfg,
-        "ground_biome": _GROUND_BIOME_MAP.get(body.ground_type, 0),
-        "grass_height": 0.44,
-        "grass_wind": 1.0,
-        "flowers": 0.40,
-        "slope": 1.0,
-    }
-
-    manifest = dict(core_manifest)
-    manifest["scene_kind"] = "base"
-    manifest["ground_type"] = body.ground_type
-    manifest["ocean_enabled"] = (body.ground_type == "ocean")
-    manifest["sky_preset"] = body.sky_preset
-    manifest["env_settings"] = env_settings
-
-    update_vals: dict[str, Any] = {"current_revision": next_rev, "updated_at": now}
-    if body.publish_now:
-        update_vals["status"] = "published"
-
-    claimed = db.execute(
-        update(Scene)
-        .where(
-            Scene.id == scene_id,
-            Scene.owner_id == owner_id,
-            Scene.current_revision == previous_rev,
-        )
-        .values(**update_vals)
-        .execution_options(synchronize_session=False)
-    )
-    if claimed.rowcount != 1:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Scene revision changed; reload and retry")
-
-    rev = SceneRevision(
-        scene_id=scene_id,
-        revision_number=next_rev,
-        manifest_json=json.dumps(manifest, ensure_ascii=False),
-    )
-    db.add(rev)
-    db.commit()
-    db.refresh(rev)
-    return RevisionOut(
-        scene_id=scene_id,
-        revision_number=next_rev,
-        manifest=manifest,
-        created_at=rev.created_at,
-    )
-
-
 @router.post("/{scene_id}/glb", response_model=RevisionOut, status_code=201)
 async def upload_glb_and_create_revision(
     scene_id: str,
@@ -1388,23 +1238,6 @@ async def upload_glb_and_create_revision(
                 },
             }
             validate_manifest(manifest)
-
-            # Carry forward any existing Base Scene ground/sky/env_settings when upgrading to Full Scene (GLB)
-            if previous_rev >= 1:
-                prev_row = (
-                    db.query(SceneRevision)
-                    .filter(
-                        SceneRevision.scene_id == scene_id,
-                        SceneRevision.revision_number == previous_rev,
-                    )
-                    .one_or_none()
-                )
-                if prev_row is not None:
-                    prev_manifest = json.loads(prev_row.manifest_json or "{}")
-                    for key in ("ground_type", "ocean_enabled", "sky_preset", "env_settings", "audio_stream_url"):
-                        if key in prev_manifest:
-                            manifest[key] = prev_manifest[key]
-            manifest["scene_kind"] = "full"
 
             claimed = db.execute(
                 update(Scene)
