@@ -89,7 +89,26 @@ def list_scenes(
     db: Session = Depends(get_db),
 ) -> list[SceneOut]:
     rows = db.query(Scene).filter(Scene.owner_id == owner_id).order_by(Scene.updated_at.desc()).all()
-    return [_scene_out(s) for s in rows]
+    scene_ids = [s.id for s in rows]
+    rev_info: dict[tuple[str, int], tuple[str, int]] = {}
+    if scene_ids:
+        revs = db.query(SceneRevision).filter(SceneRevision.scene_id.in_(scene_ids)).all()
+        for rv in revs:
+            try:
+                m = json.loads(rv.manifest_json or "{}")
+                gt = str(m.get("ground_type") or "")
+                mc = len(((m.get("content") or {}).get("models")) or [])
+            except Exception:
+                gt, mc = "", 0
+            rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc)
+    out: list[SceneOut] = []
+    for s in rows:
+        item = _scene_out(s)
+        gt, mc = rev_info.get((s.id, s.current_revision), ("", 0))
+        item.ground_type = gt
+        item.model_count = mc
+        out.append(item)
+    return out
 
 
 @router.get("/{scene_id}", response_model=SceneOut)
