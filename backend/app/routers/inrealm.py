@@ -1029,7 +1029,7 @@ def _ensure_trial_table(db: Session) -> None:
 
 def _avatar_is_paid(db: Session, identity: SLIdentity) -> bool:
     row = _get_allowed_avatar_row(db, identity)
-    if row is not None and int(row.paid_balance_linden or 0) > 0:
+    if row is not None and int(row.paid_balance_linden or 0) >= 0:
         return True
     raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
     env_allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
