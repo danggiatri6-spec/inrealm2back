@@ -1486,17 +1486,14 @@ def rez_scene_for_avatar(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
+    """Rez a scene at a new region/parcel using avatar identity only. Paid accounts only."""
     paid = _avatar_is_paid(db, identity)
     trial: dict[str, Any] | None = None
     if not paid:
-        trial = _check_or_start_trial(db, identity, start_if_ready=True)
-        if not trial.get("active"):
-            wait_min = max(1, (int(trial.get("cooldown_remaining_sec", 0)) + 59) // 60)
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Free 5-minute trial ended. Try again in {wait_min} min, or click 'Pay for This Parcel' to keep using scenes now.",
-            )
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Payment required: unpaid accounts cannot rez any InRealm scene. Click 'Pay for This Parcel' first.",
+        )
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")
@@ -1727,7 +1724,12 @@ def save_scene_placement_and_env(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Save shared scene placement/environment using the verified Viewer session and parcel Full Mode ACL."""
+    """Save shared scene placement/environment using the verified Viewer session. Paid accounts & owner/ACL only."""
+    if not _avatar_is_paid(db, identity):
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Payment required: unpaid accounts cannot modify any InRealm scene.",
+        )
     scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
@@ -2149,6 +2151,11 @@ def change_active_parcel(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Move the avatar's active scene binding from an old parcel to the current parcel (free)."""
+    if not _avatar_is_paid(db, identity):
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Payment required: unpaid accounts cannot save or modify any InRealm scene.",
+        )
     _require_scene_rez_avatar(db, identity)
     target_region = body.region_name.strip()
     target_parcel = _parcel_uuid(body.parcel_uuid) if body.parcel_uuid.strip() else ""
@@ -2208,6 +2215,11 @@ def pay_for_additional_parcel(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Pay L$ from the user's InRealm scene balance to unlock +1 concurrent parcel slot."""
+    if not _avatar_is_paid(db, identity):
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Payment required: unpaid accounts cannot save or modify any InRealm scene.",
+        )
     _require_scene_rez_avatar(db, identity)
     row = _get_allowed_avatar_row(db, identity)
     if row is None:
@@ -2328,6 +2340,11 @@ def save_as_private_scene(
     from ..models import RevisionAsset
     from ..security import new_opaque_id
 
+    if not _avatar_is_paid(db, identity):
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Payment required: unpaid accounts cannot save or modify any InRealm scene.",
+        )
     _require_scene_rez_avatar(db, identity)
     new_scene_id = new_opaque_id("scene_")
     owner_key = f"avatar:{identity.avatar_uuid}"
