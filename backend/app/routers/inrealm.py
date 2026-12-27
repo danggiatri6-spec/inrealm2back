@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET, MAX_ASSET_BYTES
 from ..database import get_db
-from ..services.storage import storage
+from .. import storage
 from ..models import (
     GatewayCredential,
     InRealmParcelAccess,
