@@ -2275,11 +2275,18 @@ class DirectPayRequest(BaseModel):
 @router.post("/parcels/direct-pay")
 def record_direct_viewer_pay(
     body: DirectPayRequest,
-    identity: SLIdentity = Depends(require_sl_avatar),
+    x_sl_avatar_uuid: str | None = Header(default=None, alias="X-InRealm-SL-Avatar-UUID"),
+    x_sl_username: str | None = Header(default=None, alias="X-InRealm-SL-Username"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Bind the paying SL avatar, credit L$, unlock parcel access, and return their Viewer Key."""
+    """Bind the paying SL avatar (including first-time users with no Key yet), credit L$, unlock parcel access, and return Viewer Key."""
     from sqlalchemy import text
+
+    raw_uuid = (x_sl_avatar_uuid or "").strip()
+    if len(raw_uuid) < 8:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing X-InRealm-SL-Avatar-UUID header")
+    raw_user = (x_sl_username or "").strip()
+    identity = SLIdentity(avatar_uuid=raw_uuid, username=raw_user)
 
     avatar_name = (identity.username or identity.avatar_uuid).strip()
     target_compact = _compact_avatar_name(avatar_name)
