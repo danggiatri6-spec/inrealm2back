@@ -1617,15 +1617,9 @@ def rez_scene_for_avatar(
                 "parcel_id": row.parcel_id,
             })
 
-    target_alt = float(
-        saved_fixed_alt
-        if saved_fixed_alt is not None
-        else (
-            target_row.fixed_altitude_m
-            if (target_row is not None and is_default_zero_placement and target_row.fixed_altitude_m is not None)
-            else (target_row.anchor_z if (target_row is not None and is_default_zero_placement) else saved_az)
-        )
-    )
+    # Disable any OTHER scene's active binding owned by THIS SAME avatar/gateway
+    # on the same region/parcel slot so clicking 'Rez Scene' always switches to
+    # the newly selected scene. Other avatars' bindings on the same parcel stay active!
     other_active = (
         db.query(RegionBinding)
         .filter(
@@ -1642,10 +1636,7 @@ def rez_scene_for_avatar(
             (row_region == target_region.lower() or row_region == "")
             and (row_parcel == target_parcel.lower() or row_parcel == "")
         )
-        if not same_slot:
-            continue
-        row_alt = float(row.fixed_altitude_m if row.fixed_altitude_m is not None else (row.anchor_z or 0.0))
-        if abs(row_alt - target_alt) < 25.0:
+        if same_slot:
             row.enabled = False
             unbound.append({
                 "id": row.id,
