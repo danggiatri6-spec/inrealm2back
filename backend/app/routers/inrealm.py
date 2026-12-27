@@ -2762,8 +2762,6 @@ def owner_compose_scene(
 
     for a in unique_assets.values():
         db.add(Asset(
-            id=new_opaque_id("ast_"),
-            owner_id=owner_id,
             scene_id=scene.id,
             asset_path=a["path"],
             sha256=a["sha256"],
@@ -2873,8 +2871,6 @@ def seed_builtin_forest_assets_and_scene() -> None:
             db.flush()
             for a in glb_meta:
                 db.add(Asset(
-                    id=new_opaque_id("ast_"),
-                    owner_id=owner_id,
                     scene_id=scene.id,
                     asset_path=a["path"],
                     sha256=a["sha256"],
