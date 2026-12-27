@@ -1516,7 +1516,14 @@ def rez_scene_for_avatar(
     target_parcel = body.parcel_uuid.strip()
     if target_parcel:
         target_parcel = _parcel_uuid(target_parcel)
-        _require_parcel_build_access(db, target_parcel, identity)
+        # Only enforce parcel build ACL if an explicit InRealmParcelAccess row protects this parcel.
+        # Unmanaged SL parcels allow any paid or 5-min-trial avatar to rez a scene there.
+        managed_access = db.query(InRealmParcelAccess).filter(
+            InRealmParcelAccess.parcel_uuid == target_parcel,
+            InRealmParcelAccess.enabled.is_(True),
+        ).one_or_none()
+        if managed_access is not None:
+            _require_parcel_build_access(db, target_parcel, identity)
 
     gw_id = _avatar_gateway_id(db, identity)
 

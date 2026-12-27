@@ -259,6 +259,7 @@ class RegionSceneLayerOut(BaseModel):
     rotation_yaw_deg: float = 0.0
     elevation_mode: str = "parcel_ground"
     fixed_altitude_m: float | None = None
+    owner_avatar_uuid: str = ""
     ground_type: str = "ocean"
     ocean_enabled: bool = True
     env_settings: dict[str, Any] = {}

@@ -220,6 +220,8 @@ def list_region_scenes(
         manifest_data = json.loads(rev.manifest_json)
         ground_type = str(manifest_data.get("ground_type") or "ocean")
         ocean_enabled = bool(manifest_data.get("ocean_enabled", ground_type == "ocean"))
+        gw_owner_id = (gateway.owner_id or "").strip()
+        owner_av_uuid = gw_owner_id[7:] if gw_owner_id.startswith("avatar:") else ""
         layers.append(
             RegionSceneLayerOut(
                 binding_id=b.id,
@@ -233,6 +235,7 @@ def list_region_scenes(
                 rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
                 elevation_mode=b.elevation_mode or "parcel_ground",
                 fixed_altitude_m=b.fixed_altitude_m,
+                owner_avatar_uuid=owner_av_uuid,
                 ground_type=ground_type,
                 ocean_enabled=ocean_enabled,
                 env_settings=(manifest_data.get("env_settings") or {}),
@@ -328,6 +331,10 @@ def list_public_region_scenes(
         env_settings_obj = manifest_obj.get("env_settings") if isinstance(manifest_obj, dict) and isinstance(manifest_obj.get("env_settings"), dict) else {}
         audio_url_str = str(manifest_obj.get("audio_stream_url") or "") if isinstance(manifest_obj, dict) else ""
 
+        gw_row = db.query(GatewayCredential).filter(GatewayCredential.id == b.gateway_id).one_or_none()
+        gw_owner_id = ((gw_row.owner_id if gw_row else "") or "").strip()
+        owner_av_uuid = gw_owner_id[7:] if gw_owner_id.startswith("avatar:") else ""
+
         layers.append(
             RegionSceneLayerOut(
                 binding_id=b.id,
@@ -341,6 +348,7 @@ def list_public_region_scenes(
                 rotation_yaw_deg=b.rotation_yaw_deg or 0.0,
                 elevation_mode=b.elevation_mode or "parcel_ground",
                 fixed_altitude_m=b.fixed_altitude_m,
+                owner_avatar_uuid=owner_av_uuid,
                 ground_type=str(manifest_obj.get("ground_type") or "ocean"),
                 ocean_enabled=bool(manifest_obj.get("ocean_enabled", str(manifest_obj.get("ground_type") or "ocean") == "ocean")),
                 env_settings=env_settings_obj,
