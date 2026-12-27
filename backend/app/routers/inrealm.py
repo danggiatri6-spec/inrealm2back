@@ -2301,6 +2301,8 @@ def record_direct_viewer_pay(
 class SavePrivateSceneRequest(BaseModel):
     title: str = Field(min_length=1, max_length=128)
     source_scene_id: str = Field(default="", max_length=128)
+    region_name: str = Field(default="", max_length=128)
+    parcel_uuid: str = Field(default="", max_length=64)
     anchor_x: float = 0.0
     anchor_y: float = 0.0
     anchor_z: float = 0.0
@@ -2391,6 +2393,48 @@ def save_as_private_scene(
         granted_by_owner_id=owner_key,
         enabled=True,
     ))
+
+    # Automatically bind the newly saved private scene to the current region/parcel
+    # (replacing the caller's old binding on this slot & floor) so it doesn't revert
+    # back to the previous scene's height and settings a moment later.
+    target_region = body.region_name.strip()
+    target_parcel = _parcel_uuid(body.parcel_uuid) if body.parcel_uuid.strip() else ""
+    if target_region:
+        gw_id = _avatar_gateway_id(db, identity)
+        other_active = (
+            db.query(RegionBinding)
+            .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
+            .all()
+        )
+        for row in other_active:
+            row_region = (row.region_name or "").strip().lower()
+            row_parcel = (row.parcel_id or "").strip().lower()
+            same_slot = (
+                (row_region == target_region.lower() or row_region == "")
+                and (row_parcel == target_parcel.lower() or row_parcel == "")
+            )
+            if not same_slot:
+                continue
+            row_alt = float(row.fixed_altitude_m if row.fixed_altitude_m is not None else (row.anchor_z or 0.0))
+            if abs(row_alt - float(body.anchor_z or 0.0)) < 25.0 or row.scene_id == body.source_scene_id.strip():
+                row.enabled = False
+        db.add(RegionBinding(
+            gateway_id=gw_id,
+            scene_id=scene.id,
+            region_name=target_region,
+            region_corner="",
+            parcel_id=target_parcel,
+            anchor_x=body.anchor_x,
+            anchor_y=body.anchor_y,
+            anchor_z=body.anchor_z,
+            placement_mode="manual_anchor",
+            rotation_yaw_deg=body.rotation_yaw_deg,
+            elevation_mode="fixed_altitude",
+            fixed_altitude_m=body.anchor_z,
+            hide_outside_parcel=True,
+            enabled=True,
+        ))
+
     db.commit()
     return {
         "ok": True,
