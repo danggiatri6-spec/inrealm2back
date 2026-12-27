@@ -980,16 +980,12 @@ def _normalize_avatar_name(raw: str) -> str:
     return name
 
 
-def _compact_avatar_name(raw: str) -> str:
-    return _normalize_avatar_name(raw).replace(" ", "")
-
-
 def _allowed_scene_avatars(db: Session) -> set[str]:
     raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
-    allowed = {_compact_avatar_name(item) for item in raw.split(",") if _compact_avatar_name(item)}
+    allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
     rows = db.query(InRealmSceneAllowedAvatar.avatar_name).all()
     for (name,) in rows:
-        norm = _compact_avatar_name(name)
+        norm = _normalize_avatar_name(name)
         if norm:
             allowed.add(norm)
     return allowed
@@ -999,21 +995,17 @@ def _avatar_is_authorized_for_scenes(db: Session, identity: SLIdentity) -> bool:
     allowed = _allowed_scene_avatars(db)
     if not allowed:
         return True
-    return _compact_avatar_name(identity.username) in allowed
+    return _normalize_avatar_name(identity.username) in allowed
 
 
 def _get_allowed_avatar_row(db: Session, identity: SLIdentity) -> InRealmSceneAllowedAvatar | None:
-    target = _compact_avatar_name(identity.username)
+    target = _normalize_avatar_name(identity.username)
     if not target:
         return None
-    matches = [
-        row for row in db.query(InRealmSceneAllowedAvatar).all()
-        if _compact_avatar_name(row.avatar_name) == target
-    ]
-    if not matches:
-        return None
-    matches.sort(key=lambda r: (int(r.paid_balance_linden or 0), int(r.max_concurrent_scenes or 1)), reverse=True)
-    return matches[0]
+    for row in db.query(InRealmSceneAllowedAvatar).all():
+        if _normalize_avatar_name(row.avatar_name) == target:
+            return row
+    return None
 
 
 TRIAL_DURATION_SEC = 5 * 60
@@ -1037,11 +1029,11 @@ def _ensure_trial_table(db: Session) -> None:
 
 def _avatar_is_paid(db: Session, identity: SLIdentity) -> bool:
     row = _get_allowed_avatar_row(db, identity)
-    if row is not None and int(row.paid_balance_linden or 0) >= 0:
+    if row is not None and int(row.paid_balance_linden or 0) > 0:
         return True
     raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
-    env_allowed = {_compact_avatar_name(item) for item in raw.split(",") if _compact_avatar_name(item)}
-    if _compact_avatar_name(identity.username) in env_allowed:
+    env_allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
+    if _normalize_avatar_name(identity.username) in env_allowed:
         return True
     return False
 
@@ -1494,14 +1486,17 @@ def rez_scene_for_avatar(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Rez a scene at a new region/parcel using avatar identity only. Paid accounts only."""
+    """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
     paid = _avatar_is_paid(db, identity)
     trial: dict[str, Any] | None = None
     if not paid:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Payment required: unpaid accounts cannot rez any InRealm scene. Click 'Pay for This Parcel' first.",
-        )
+        trial = _check_or_start_trial(db, identity, start_if_ready=True)
+        if not trial.get("active"):
+            wait_min = max(1, (int(trial.get("cooldown_remaining_sec", 0)) + 59) // 60)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Free 5-minute trial ended. Try again in {wait_min} min, or click 'Pay for This Parcel' to keep using scenes now.",
+            )
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")
@@ -1521,13 +1516,12 @@ def rez_scene_for_avatar(
     target_parcel = body.parcel_uuid.strip()
     if target_parcel:
         target_parcel = _parcel_uuid(target_parcel)
-        # Only enforce parcel build ACL if an explicit InRealmParcelAccess row protects this parcel.
-        # Unmanaged SL parcels allow any paid or 5-min-trial avatar to rez a scene there.
-        managed_access = db.query(InRealmParcelAccess).filter(
-            InRealmParcelAccess.parcel_uuid == target_parcel,
-            InRealmParcelAccess.enabled.is_(True),
-        ).one_or_none()
-        if managed_access is not None:
+        has_acl = (
+            db.query(InRealmParcelAccess)
+            .filter(InRealmParcelAccess.parcel_uuid == target_parcel, InRealmParcelAccess.enabled.is_(True))
+            .one_or_none()
+        )
+        if has_acl is not None:
             _require_parcel_build_access(db, target_parcel, identity)
 
     gw_id = _avatar_gateway_id(db, identity)
@@ -1732,12 +1726,7 @@ def save_scene_placement_and_env(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Save shared scene placement/environment using the verified Viewer session. Paid accounts & owner/ACL only."""
-    if not _avatar_is_paid(db, identity):
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Payment required: unpaid accounts cannot modify any InRealm scene.",
-        )
+    """Save shared scene placement/environment using the verified Viewer session and parcel Full Mode ACL."""
     scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
@@ -2159,11 +2148,6 @@ def change_active_parcel(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Move the avatar's active scene binding from an old parcel to the current parcel (free)."""
-    if not _avatar_is_paid(db, identity):
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Payment required: unpaid accounts cannot save or modify any InRealm scene.",
-        )
     _require_scene_rez_avatar(db, identity)
     target_region = body.region_name.strip()
     target_parcel = _parcel_uuid(body.parcel_uuid) if body.parcel_uuid.strip() else ""
@@ -2223,11 +2207,6 @@ def pay_for_additional_parcel(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Pay L$ from the user's InRealm scene balance to unlock +1 concurrent parcel slot."""
-    if not _avatar_is_paid(db, identity):
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Payment required: unpaid accounts cannot save or modify any InRealm scene.",
-        )
     _require_scene_rez_avatar(db, identity)
     row = _get_allowed_avatar_row(db, identity)
     if row is None:
@@ -2275,32 +2254,14 @@ class DirectPayRequest(BaseModel):
 @router.post("/parcels/direct-pay")
 def record_direct_viewer_pay(
     body: DirectPayRequest,
-    x_sl_avatar_uuid: str | None = Header(default=None, alias="X-InRealm-SL-Avatar-UUID"),
-    x_sl_username: str | None = Header(default=None, alias="X-InRealm-SL-Username"),
+    identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Bind the paying SL avatar (including first-time users with no Key yet), credit L$, unlock parcel access, and return Viewer Key."""
+    """Bind the paying SL avatar, credit L$, unlock parcel access, and return their Viewer Key."""
     from sqlalchemy import text
 
-    raw_uuid = (x_sl_avatar_uuid or "").strip()
-    if len(raw_uuid) < 8:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing X-InRealm-SL-Avatar-UUID header")
-    raw_user = (x_sl_username or "").strip()
-    identity = SLIdentity(avatar_uuid=raw_uuid, username=raw_user)
-
     avatar_name = (identity.username or identity.avatar_uuid).strip()
-    target_compact = _compact_avatar_name(avatar_name)
-    matching_rows = [
-        r for r in db.query(InRealmSceneAllowedAvatar).all()
-        if target_compact and _compact_avatar_name(r.avatar_name) == target_compact
-    ]
-    matching_rows.sort(key=lambda r: (int(r.paid_balance_linden or 0), int(r.max_concurrent_scenes or 1)), reverse=True)
-    row = matching_rows[0] if matching_rows else None
-    if row is not None and len(matching_rows) > 1:
-        for dup in matching_rows[1:]:
-            row.paid_balance_linden = int(row.paid_balance_linden or 0) + int(dup.paid_balance_linden or 0)
-            row.max_concurrent_scenes = max(int(row.max_concurrent_scenes or 1), int(dup.max_concurrent_scenes or 1))
-            db.delete(dup)
+    row = _get_allowed_avatar_row(db, identity)
     gw_id = _avatar_gateway_id(db, identity)
     active_count = (
         db.query(RegionBinding)
@@ -2343,34 +2304,6 @@ def record_direct_viewer_pay(
     }
 
 
-@router.get("/viewer-key/auto-sync")
-def auto_sync_paid_viewer_key(
-    x_sl_avatar_uuid: str | None = Header(default=None, alias="X-InRealm-SL-Avatar-UUID"),
-    x_sl_username: str | None = Header(default=None, alias="X-InRealm-SL-Username"),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    """Auto-recover Viewer Key for already-paid/authorized avatars (strictly 403 for unpaid accounts)."""
-    raw_uuid = (x_sl_avatar_uuid or "").strip()
-    raw_user = (x_sl_username or "").strip()
-    if len(raw_uuid) < 8 or not raw_user:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing SL avatar identity headers")
-    identity = SLIdentity(avatar_uuid=raw_uuid, username=raw_user)
-    if not _avatar_is_paid(db, identity):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Avatar is not authorized or has not paid yet. Use Pay for This Parcel to unlock.",
-        )
-    row = _get_allowed_avatar_row(db, identity)
-    viewer_key = os.getenv("INREALM_VIEWER_SECRET", "").strip()
-    return {
-        "ok": True,
-        "authorized": True,
-        "avatar_name": row.avatar_name if row is not None else raw_user,
-        "paid_balance_linden": int(row.paid_balance_linden or 0) if row is not None else 0,
-        "viewer_key": viewer_key,
-    }
-
-
 class SavePrivateSceneRequest(BaseModel):
     title: str = Field(min_length=1, max_length=128)
     source_scene_id: str = Field(default="", max_length=128)
@@ -2394,11 +2327,6 @@ def save_as_private_scene(
     from ..models import RevisionAsset
     from ..security import new_opaque_id
 
-    if not _avatar_is_paid(db, identity):
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Payment required: unpaid accounts cannot save or modify any InRealm scene.",
-        )
     _require_scene_rez_avatar(db, identity)
     new_scene_id = new_opaque_id("scene_")
     owner_key = f"avatar:{identity.avatar_uuid}"
