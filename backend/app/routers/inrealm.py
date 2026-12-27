@@ -15,12 +15,13 @@ from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import Header, APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import Header, APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy.orm import Session
 
-from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET
+from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET, MAX_ASSET_BYTES
 from ..database import get_db
+from ..services.storage import storage
 from ..models import (
     GatewayCredential,
     InRealmParcelAccess,
@@ -2502,6 +2503,290 @@ def _delete_private_scene_impl(scene_id: str, identity: SLIdentity, db: Session)
         "status": scene.status,
         "disabled_bindings": disabled_bindings,
         "remaining_grants": remaining_grants,
+    }
+
+
+def _ensure_asset_library_table(db: Session) -> None:
+    from sqlalchemy import text
+
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS inrealm_asset_library (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            media_type TEXT NOT NULL DEFAULT 'model/gltf-binary',
+            created_at TEXT NOT NULL
+        )
+    """))
+    db.commit()
+
+
+class AssetLibraryRenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class ComposeSceneItem(BaseModel):
+    asset_id: str = Field(min_length=1, max_length=128)
+    position: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    rotation_yaw_deg: float = 0.0
+    scale: float = Field(default=1.0, gt=0.0, le=100.0)
+
+
+class ComposeSceneRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=128)
+    description: str = Field(default="", max_length=512)
+    visibility: str = Field(default="public", pattern="^(public|unlisted|private)$")
+    ground_type: str = Field(default="forest_glade", max_length=64)
+    items: list[ComposeSceneItem] = Field(default_factory=list)
+
+
+@router.get("/owner/asset-library")
+def owner_list_asset_library(
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    _ensure_asset_library_table(db)
+    rows = db.execute(
+        text("SELECT id, name, filename, sha256, size_bytes, media_type, created_at FROM inrealm_asset_library WHERE owner_id = :o ORDER BY created_at DESC"),
+        {"o": owner_id},
+    ).fetchall()
+    return {
+        "assets": [
+            {
+                "id": r[0],
+                "name": r[1],
+                "filename": r[2],
+                "sha256": r[3],
+                "size_bytes": int(r[4]),
+                "media_type": r[5],
+                "created_at": r[6],
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.post("/owner/asset-library", status_code=status.HTTP_201_CREATED)
+async def owner_upload_asset_library(
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+    file: UploadFile = File(...),
+    name: str = Form(default=""),
+) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    _ensure_asset_library_table(db)
+    raw_filename = os.path.basename((file.filename or "model.glb").strip()) or "model.glb"
+    data = await file.read(MAX_ASSET_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=422, detail="Uploaded GLB file is empty")
+    if len(data) > MAX_ASSET_BYTES:
+        raise HTTPException(status_code=413, detail=f"Asset exceeds {MAX_ASSET_BYTES} byte limit")
+    if len(data) < 12 or data[:4] != b"glTF":
+        raise HTTPException(status_code=422, detail="File must be a valid binary GLB (glTF 2.0)")
+
+    digest = storage.sha256_bytes(data)
+    stored_digest = storage.put_bytes(data)
+    if stored_digest != digest:
+        raise HTTPException(status_code=500, detail="Storage digest mismatch")
+
+    display_name = name.strip() or os.path.splitext(raw_filename)[0] or "model"
+    asset_id = new_opaque_id("lib_")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    db.execute(
+        text("""
+            INSERT INTO inrealm_asset_library (id, owner_id, name, filename, sha256, size_bytes, media_type, created_at)
+            VALUES (:id, :o, :n, :fn, :sha, :sz, :mt, :ts)
+        """),
+        {
+            "id": asset_id,
+            "o": owner_id,
+            "n": display_name,
+            "fn": raw_filename,
+            "sha": digest,
+            "sz": len(data),
+            "mt": "model/gltf-binary",
+            "ts": now_iso,
+        },
+    )
+    db.commit()
+    return {
+        "id": asset_id,
+        "name": display_name,
+        "filename": raw_filename,
+        "sha256": digest,
+        "size_bytes": len(data),
+        "media_type": "model/gltf-binary",
+        "created_at": now_iso,
+    }
+
+
+@router.patch("/owner/asset-library/{asset_id}")
+def owner_rename_asset_library(
+    asset_id: str,
+    body: AssetLibraryRenameRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    _ensure_asset_library_table(db)
+    new_name = body.name.strip()
+    if not new_name:
+        raise HTTPException(status_code=422, detail="Asset name cannot be empty")
+    res = db.execute(
+        text("UPDATE inrealm_asset_library SET name = :n WHERE id = :id AND owner_id = :o"),
+        {"n": new_name, "id": asset_id, "o": owner_id},
+    )
+    db.commit()
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return {"ok": True, "id": asset_id, "name": new_name}
+
+
+@router.delete("/owner/asset-library/{asset_id}")
+def owner_delete_asset_library(
+    asset_id: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    _ensure_asset_library_table(db)
+    res = db.execute(
+        text("DELETE FROM inrealm_asset_library WHERE id = :id AND owner_id = :o"),
+        {"id": asset_id, "o": owner_id},
+    )
+    db.commit()
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return {"ok": True, "id": asset_id}
+
+
+@router.post("/owner/scenes/compose", status_code=status.HTTP_201_CREATED)
+def owner_compose_scene(
+    body: ComposeSceneRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compose and publish a Scene from a base ground_type plus selected GLB library assets."""
+    import math
+    from sqlalchemy import text
+    from ..models import Asset
+
+    _ensure_asset_library_table(db)
+    clean_title = body.title.strip()
+    scene_id = new_opaque_id("scene_")
+
+    # Look up selected GLB assets
+    asset_ids = [item.asset_id for item in body.items]
+    lib_by_id: dict[str, dict[str, Any]] = {}
+    if asset_ids:
+        rows = db.execute(
+            text("SELECT id, name, filename, sha256, size_bytes, media_type FROM inrealm_asset_library WHERE owner_id = :o"),
+            {"o": owner_id},
+        ).fetchall()
+        for r in rows:
+            lib_by_id[r[0]] = {
+                "id": r[0],
+                "name": r[1],
+                "filename": r[2],
+                "sha256": r[3],
+                "size_bytes": int(r[4]),
+                "media_type": r[5],
+            }
+        missing = [aid for aid in asset_ids if aid not in lib_by_id]
+        if missing:
+            raise HTTPException(status_code=404, detail=f"Asset(s) not found in library: {', '.join(missing)}")
+
+    models_manifest: list[dict[str, Any]] = []
+    unique_assets: dict[str, dict[str, Any]] = {}
+    for idx, item in enumerate(body.items, start=1):
+        lib = lib_by_id[item.asset_id]
+        safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", lib["name"]).strip("_") or lib["id"]
+        if not safe_slug.lower().endswith(".glb"):
+            safe_slug += ".glb"
+        asset_path = f"assets/models/{lib['id']}_{safe_slug}"
+        unique_assets[asset_path] = {
+            "path": asset_path,
+            "sha256": lib["sha256"],
+            "size_bytes": lib["size_bytes"],
+            "media_type": lib["media_type"],
+        }
+        pos = (list(item.position) + [0.0, 0.0, 0.0])[:3]
+        yaw_rad = math.radians(float(item.rotation_yaw_deg or 0.0))
+        qz = round(math.sin(yaw_rad * 0.5), 6)
+        qw = round(math.cos(yaw_rad * 0.5), 6)
+        scl = float(item.scale or 1.0)
+        models_manifest.append({
+            "id": f"item_{idx}",
+            "name": lib["name"],
+            "asset": asset_path,
+            "position": [float(pos[0]), float(pos[1]), float(pos[2])],
+            "rotation": [0.0, 0.0, qz, qw],
+            "scale": [scl, scl, scl],
+        })
+
+    manifest = {
+        "format": "inrealm-scene-pack",
+        "formatVersion": 1,
+        "scene": {"id": scene_id, "title": clean_title},
+        "ground_type": (body.ground_type or "forest_glade").strip(),
+        "content": {"models": models_manifest},
+    }
+
+    scene = Scene(
+        id=scene_id,
+        owner_id=owner_id,
+        title=clean_title,
+        description=body.description.strip(),
+        visibility=body.visibility,
+        status="published",
+        current_revision=1,
+    )
+    db.add(scene)
+    db.flush()
+
+    rev = SceneRevision(
+        scene_id=scene.id,
+        revision_number=1,
+        manifest_json=json.dumps(manifest, ensure_ascii=False),
+    )
+    db.add(rev)
+    db.flush()
+
+    for a in unique_assets.values():
+        db.add(Asset(
+            id=new_opaque_id("ast_"),
+            owner_id=owner_id,
+            scene_id=scene.id,
+            asset_path=a["path"],
+            sha256=a["sha256"],
+            size_bytes=a["size_bytes"],
+            media_type=a["media_type"],
+        ))
+        db.add(RevisionAsset(
+            revision_id=rev.id,
+            asset_path=a["path"],
+            sha256=a["sha256"],
+            size_bytes=a["size_bytes"],
+            media_type=a["media_type"],
+        ))
+
+    db.commit()
+    return {
+        "ok": True,
+        "scene_id": scene.id,
+        "title": scene.title,
+        "visibility": scene.visibility,
+        "ground_type": manifest["ground_type"],
+        "model_count": len(models_manifest),
+        "revision_number": 1,
     }
 
 
