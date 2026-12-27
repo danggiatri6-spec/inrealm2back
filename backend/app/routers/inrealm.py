@@ -1747,7 +1747,14 @@ def save_scene_placement_and_env(
     if binding is None:
         raise HTTPException(status_code=403, detail="No unambiguous active InRealm binding for this exact region/corner")
     # Allow the avatar who rezzed this binding (or owns the private scene) to save its env/placement;
-    # otherwise require Full Mode parcel/region build ACL.
+    # never allow another avatar to overwrite a personal avatar-owned binding, even with region/parcel grants.
+    binding_gw = db.query(GatewayCredential).filter(GatewayCredential.id == binding.gateway_id).one_or_none()
+    if (
+        binding_gw is not None
+        and (binding_gw.owner_id or "").startswith("avatar:")
+        and binding_gw.owner_id != f"avatar:{identity.avatar_uuid}"
+    ):
+        raise HTTPException(status_code=403, detail="Cannot modify another avatar's active scene binding")
     is_binding_owner = (binding.gateway_id == gw_id) or ((scene.owner_id or "") == f"avatar:{identity.avatar_uuid}")
     if not is_binding_owner:
         _require_scene_binding_build_access(db, binding, identity)
