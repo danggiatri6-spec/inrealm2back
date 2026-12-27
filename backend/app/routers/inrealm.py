@@ -980,12 +980,16 @@ def _normalize_avatar_name(raw: str) -> str:
     return name
 
 
+def _compact_avatar_name(raw: str) -> str:
+    return _normalize_avatar_name(raw).replace(" ", "")
+
+
 def _allowed_scene_avatars(db: Session) -> set[str]:
     raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
-    allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
+    allowed = {_compact_avatar_name(item) for item in raw.split(",") if _compact_avatar_name(item)}
     rows = db.query(InRealmSceneAllowedAvatar.avatar_name).all()
     for (name,) in rows:
-        norm = _normalize_avatar_name(name)
+        norm = _compact_avatar_name(name)
         if norm:
             allowed.add(norm)
     return allowed
@@ -995,15 +999,15 @@ def _avatar_is_authorized_for_scenes(db: Session, identity: SLIdentity) -> bool:
     allowed = _allowed_scene_avatars(db)
     if not allowed:
         return True
-    return _normalize_avatar_name(identity.username) in allowed
+    return _compact_avatar_name(identity.username) in allowed
 
 
 def _get_allowed_avatar_row(db: Session, identity: SLIdentity) -> InRealmSceneAllowedAvatar | None:
-    target = _normalize_avatar_name(identity.username)
+    target = _compact_avatar_name(identity.username)
     if not target:
         return None
     for row in db.query(InRealmSceneAllowedAvatar).all():
-        if _normalize_avatar_name(row.avatar_name) == target:
+        if _compact_avatar_name(row.avatar_name) == target:
             return row
     return None
 
@@ -1032,8 +1036,8 @@ def _avatar_is_paid(db: Session, identity: SLIdentity) -> bool:
     if row is not None and int(row.paid_balance_linden or 0) >= 0:
         return True
     raw = os.getenv("INREALM_SCENE_ALLOWED_AVATARS", "")
-    env_allowed = {_normalize_avatar_name(item) for item in raw.split(",") if _normalize_avatar_name(item)}
-    if _normalize_avatar_name(identity.username) in env_allowed:
+    env_allowed = {_compact_avatar_name(item) for item in raw.split(",") if _compact_avatar_name(item)}
+    if _compact_avatar_name(identity.username) in env_allowed:
         return True
     return False
 
