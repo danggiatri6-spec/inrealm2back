@@ -2882,6 +2882,58 @@ def seed_builtin_forest_assets_and_scene() -> None:
                     size_bytes=a["size_bytes"],
                     media_type=a["media_type"],
                 ))
+
+        # 3. Ensure the Snow Mountain River Valley (雪山河谷) Public Scene exists and is published
+        alpine_id = "scene_alpine_valley"
+        alpine_scene = db.query(Scene).filter(Scene.id == alpine_id).one_or_none()
+        if alpine_scene is None:
+            alpine_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(alpine_manifest.get("scene"), dict):
+                alpine_manifest["scene"]["id"] = alpine_id
+                alpine_manifest["scene"]["name"] = "Snow Mountain River Valley (雪山河谷)"
+            alpine_manifest["ground_type"] = "alpine_valley"
+            alpine_manifest["ocean_enabled"] = False
+            alpine_manifest["env_settings"] = {
+                "ground_biome": 7,
+                "slope": 1.25,
+                "cloud": 0.85,
+                "sun": 0.58,
+                "grass_height": 0.52,
+                "flowers": 0.45,
+            }
+            alpine_scene = Scene(
+                id=alpine_id,
+                owner_id=owner_id,
+                title="Snow Mountain River Valley (雪山河谷)",
+                description="Snow-capped alpine peaks, crystal river valley, flat 68x68m meadow, and TreeGen woodland.",
+                visibility="public",
+                status="published",
+                current_revision=1,
+            )
+            db.add(alpine_scene)
+            db.flush()
+            alpine_rev = SceneRevision(
+                scene_id=alpine_scene.id,
+                revision_number=1,
+                manifest_json=json.dumps(alpine_manifest, ensure_ascii=False),
+            )
+            db.add(alpine_rev)
+            db.flush()
+            for a in glb_meta:
+                db.add(Asset(
+                    scene_id=alpine_scene.id,
+                    asset_path=a["path"],
+                    sha256=a["sha256"],
+                    size_bytes=a["size_bytes"],
+                    media_type=a["media_type"],
+                ))
+                db.add(RevisionAsset(
+                    revision_id=alpine_rev.id,
+                    asset_path=a["path"],
+                    sha256=a["sha256"],
+                    size_bytes=a["size_bytes"],
+                    media_type=a["media_type"],
+                ))
         db.commit()
     finally:
         db.close()
