@@ -60,6 +60,7 @@ class SceneOut(BaseModel):
     ground_type: str = ""
     model_count: int = 0
     creator_name: str = ""
+    capabilities: dict[str, bool] = Field(default_factory=lambda: {"sky": True, "ocean": True, "river_lake": False, "season": False})
     created_at: datetime
     updated_at: datetime
 

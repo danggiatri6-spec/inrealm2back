@@ -102,7 +102,7 @@ def list_scenes(
         q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin", "local-owner"]))
     rows = q.order_by(Scene.updated_at.desc()).all()
     scene_ids = [s.id for s in rows]
-    rev_info: dict[tuple[str, int], tuple[str, int]] = {}
+    rev_info: dict[tuple[str, int], tuple[str, int, dict[str, bool]]] = {}
     if scene_ids:
         revs = db.query(SceneRevision).filter(SceneRevision.scene_id.in_(scene_ids)).all()
         for rv in revs:
@@ -110,9 +110,24 @@ def list_scenes(
                 m = json.loads(rv.manifest_json or "{}")
                 gt = str(m.get("ground_type") or "")
                 mc = len(((m.get("content") or {}).get("models")) or [])
+                raw_caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else None
+                if raw_caps is not None:
+                    caps = {
+                        "sky": bool(raw_caps.get("sky", True)),
+                        "ocean": bool(raw_caps.get("ocean", gt == "ocean")),
+                        "river_lake": bool(raw_caps.get("river_lake", False)),
+                        "season": bool(raw_caps.get("season", False)),
+                    }
+                else:
+                    caps = {
+                        "sky": True,
+                        "ocean": bool(m.get("ocean_enabled", gt != "land_only")),
+                        "river_lake": gt in ("stream_valley", "alpine_valley"),
+                        "season": False,
+                    }
             except Exception:
-                gt, mc = "", 0
-            rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc)
+                gt, mc, caps = "", 0, {"sky": True, "ocean": True, "river_lake": False, "season": False}
+            rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc, caps)
 
     # Resolve avatar:<uuid> owner_ids to friendly SL avatar names
     avatar_name_by_owner: dict[str, str] = {}
@@ -133,9 +148,13 @@ def list_scenes(
     out: list[SceneOut] = []
     for s in rows:
         item = _scene_out(s)
-        gt, mc = rev_info.get((s.id, s.current_revision), ("", 0))
+        gt, mc, caps = rev_info.get(
+            (s.id, s.current_revision),
+            ("", 0, {"sky": True, "ocean": True, "river_lake": False, "season": False}),
+        )
         item.ground_type = gt
         item.model_count = mc
+        item.capabilities = caps
         oid = (s.owner_id or "").strip()
         if oid.startswith("avatar:"):
             cname = avatar_name_by_owner.get(oid, "")

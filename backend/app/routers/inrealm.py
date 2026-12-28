@@ -3346,6 +3346,72 @@ class SafeDeleteSceneRequest(BaseModel):
     custom_message: str = Field(default="", max_length=500)
 
 
+class UpdateSceneCapabilitiesRequest(BaseModel):
+    sky: bool = True
+    ocean: bool = False
+    river_lake: bool = False
+    season: bool = False
+
+
+@router.patch("/owner/scenes/{scene_id}/capabilities")
+def owner_update_scene_capabilities(
+    scene_id: str,
+    body: UpdateSceneCapabilitiesRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update a scene's capabilities flags (sky, ocean, river_lake, season) on its active revision."""
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    rev = (
+        db.query(SceneRevision)
+        .filter(
+            SceneRevision.scene_id == scene.id,
+            SceneRevision.revision_number == scene.current_revision,
+        )
+        .one_or_none()
+    )
+    caps = {
+        "sky": bool(body.sky),
+        "ocean": bool(body.ocean),
+        "river_lake": bool(body.river_lake),
+        "season": bool(body.season),
+    }
+    if rev is None:
+        manifest = {
+            "format": "inrealm-scene-pack",
+            "formatVersion": 1,
+            "scene": {"id": scene.id, "title": scene.title},
+            "ground_type": "ocean" if caps["ocean"] else "land_only",
+            "ocean_enabled": caps["ocean"],
+            "capabilities": caps,
+            "content": {"models": []},
+        }
+        scene.current_revision = max(1, int(scene.current_revision or 1))
+        rev = SceneRevision(
+            scene_id=scene.id,
+            revision_number=scene.current_revision,
+            manifest_json=json.dumps(manifest, ensure_ascii=False),
+        )
+        db.add(rev)
+    else:
+        try:
+            manifest = json.loads(rev.manifest_json or "{}")
+        except Exception:
+            manifest = {}
+        manifest["capabilities"] = caps
+        manifest["ocean_enabled"] = caps["ocean"]
+        if not caps["ocean"] and manifest.get("ground_type") == "ocean":
+            manifest["ground_type"] = "land_only"
+        elif caps["ocean"] and manifest.get("ground_type") == "land_only":
+            manifest["ground_type"] = "ocean"
+        rev.manifest_json = json.dumps(manifest, ensure_ascii=False)
+    scene.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"ok": True, "scene_id": scene.id, "capabilities": caps}
+
+
 @router.get("/owner/scenes/{scene_id}/usage")
 def owner_get_scene_usage(
     scene_id: str,
