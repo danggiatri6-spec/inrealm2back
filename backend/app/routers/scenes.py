@@ -86,7 +86,7 @@ def create_scene(
 def _get_owned_scene(db: Session, scene_id: str, owner_id: str) -> Scene | None:
     q = db.query(Scene).filter(Scene.id == scene_id)
     if owner_id != "local-owner":
-        q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin"]))
+        q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin", "local-owner"]))
     return q.one_or_none()
 
 
@@ -97,7 +97,7 @@ def list_scenes(
 ) -> list[SceneOut]:
     q = db.query(Scene)
     if owner_id != "local-owner":
-        q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin"]))
+        q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin", "local-owner"]))
     rows = q.order_by(Scene.updated_at.desc()).all()
     scene_ids = [s.id for s in rows]
     rev_info: dict[tuple[str, int], tuple[str, int]] = {}
