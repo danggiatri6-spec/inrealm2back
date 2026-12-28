@@ -2625,13 +2625,22 @@ def save_as_private_scene(
             )
     else:
         target_visibility = "private"
-    new_scene_id = new_opaque_id("scene_")
+    clean_title = body.title.strip()
+    existing_pub: Scene | None = None
+    if target_visibility == "public":
+        existing_pub = (
+            db.query(Scene)
+            .filter(Scene.visibility == "public", Scene.title == clean_title)
+            .order_by(Scene.updated_at.desc())
+            .first()
+        )
+    new_scene_id = existing_pub.id if existing_pub is not None else new_opaque_id("scene_")
     owner_key = f"avatar:{identity.avatar_uuid}"
 
     manifest: dict[str, Any] = {
         "format": "inrealm-scene-pack",
         "formatVersion": 1,
-        "scene": {"id": new_scene_id, "title": body.title.strip()},
+        "scene": {"id": new_scene_id, "title": clean_title},
         "content": {"models": []},
     }
     source_assets: list[Any] = []
@@ -2647,7 +2656,7 @@ def save_as_private_scene(
                 manifest = json.loads(src_rev.manifest_json or "{}")
                 if isinstance(manifest.get("scene"), dict):
                     manifest["scene"]["id"] = new_scene_id
-                    manifest["scene"]["title"] = body.title.strip()
+                    manifest["scene"]["title"] = clean_title
                 source_assets = db.query(RevisionAsset).filter(RevisionAsset.revision_id == src_rev.id).all()
 
     manifest["env_settings"] = body.env_settings
@@ -2660,21 +2669,31 @@ def save_as_private_scene(
         "rotation_yaw_deg": body.rotation_yaw_deg,
     }
 
-    scene = Scene(
-        id=new_scene_id,
-        owner_id=owner_key,
-        title=body.title.strip(),
-        description=f"{'Public' if target_visibility == 'public' else 'Private'} scene saved by {identity.username}",
-        visibility=target_visibility,
-        status="published",
-        current_revision=1,
-    )
-    db.add(scene)
-    db.flush()
+    if existing_pub is not None:
+        scene = existing_pub
+        next_rev_num = int(scene.current_revision or 0) + 1
+        scene.current_revision = next_rev_num
+        scene.status = "published"
+        scene.description = f"Public scene updated by {identity.username}"
+        scene.updated_at = datetime.now(timezone.utc)
+        db.flush()
+    else:
+        next_rev_num = 1
+        scene = Scene(
+            id=new_scene_id,
+            owner_id=owner_key,
+            title=clean_title,
+            description=f"{'Public' if target_visibility == 'public' else 'Private'} scene saved by {identity.username}",
+            visibility=target_visibility,
+            status="published",
+            current_revision=1,
+        )
+        db.add(scene)
+        db.flush()
 
     rev = SceneRevision(
         scene_id=scene.id,
-        revision_number=1,
+        revision_number=next_rev_num,
         manifest_json=json.dumps(manifest, ensure_ascii=False),
     )
     db.add(rev)
@@ -2689,13 +2708,24 @@ def save_as_private_scene(
             media_type=asset.media_type,
         ))
 
-    db.add(SceneAvatarGrant(
-        id=new_opaque_id("sag_"),
-        scene_id=scene.id,
-        avatar_uuid=identity.avatar_uuid,
-        granted_by_owner_id=owner_key,
-        enabled=True,
-    ))
+    existing_grant = (
+        db.query(SceneAvatarGrant)
+        .filter(
+            SceneAvatarGrant.scene_id == scene.id,
+            SceneAvatarGrant.avatar_uuid == identity.avatar_uuid,
+        )
+        .one_or_none()
+    )
+    if existing_grant is None:
+        db.add(SceneAvatarGrant(
+            id=new_opaque_id("sag_"),
+            scene_id=scene.id,
+            avatar_uuid=identity.avatar_uuid,
+            granted_by_owner_id=owner_key,
+            enabled=True,
+        ))
+    else:
+        existing_grant.enabled = True
 
     # Automatically bind the newly saved private scene to the current region/parcel
     # (replacing the caller's old binding on this slot & floor) so it doesn't revert
@@ -2743,9 +2773,11 @@ def save_as_private_scene(
         "ok": True,
         "scene_id": scene.id,
         "title": scene.title,
-        "visibility": "private",
+        "visibility": target_visibility,
+        "revision_number": next_rev_num,
+        "overwritten": existing_pub is not None,
         "status": "published",
-        "current_revision": 1,
+        "current_revision": next_rev_num,
     }
 
 
@@ -2978,7 +3010,15 @@ def owner_compose_scene(
 
     _ensure_asset_library_table(db)
     clean_title = body.title.strip()
-    scene_id = new_opaque_id("scene_")
+    existing_pub: Scene | None = None
+    if body.visibility == "public":
+        existing_pub = (
+            db.query(Scene)
+            .filter(Scene.visibility == "public", Scene.title == clean_title)
+            .order_by(Scene.updated_at.desc())
+            .first()
+        )
+    scene_id = existing_pub.id if existing_pub is not None else new_opaque_id("scene_")
 
     # Look up selected GLB assets
     asset_ids = [item.asset_id for item in body.items]
@@ -3045,34 +3085,54 @@ def owner_compose_scene(
         "content": {"models": models_manifest},
     }
 
-    scene = Scene(
-        id=scene_id,
-        owner_id=owner_id,
-        title=clean_title,
-        description=body.description.strip(),
-        visibility=body.visibility,
-        status="published",
-        current_revision=1,
-    )
-    db.add(scene)
-    db.flush()
+    if existing_pub is not None:
+        scene = existing_pub
+        next_rev = int(scene.current_revision or 0) + 1
+        scene.current_revision = next_rev
+        scene.status = "published"
+        if body.description.strip():
+            scene.description = body.description.strip()
+        scene.updated_at = datetime.now(timezone.utc)
+        db.flush()
+    else:
+        next_rev = 1
+        scene = Scene(
+            id=scene_id,
+            owner_id=owner_id,
+            title=clean_title,
+            description=body.description.strip(),
+            visibility=body.visibility,
+            status="published",
+            current_revision=1,
+        )
+        db.add(scene)
+        db.flush()
 
     rev = SceneRevision(
         scene_id=scene.id,
-        revision_number=1,
+        revision_number=next_rev,
         manifest_json=json.dumps(manifest, ensure_ascii=False),
     )
     db.add(rev)
     db.flush()
 
     for a in unique_assets.values():
-        db.add(Asset(
-            scene_id=scene.id,
-            asset_path=a["path"],
-            sha256=a["sha256"],
-            size_bytes=a["size_bytes"],
-            media_type=a["media_type"],
-        ))
+        existing_a = (
+            db.query(Asset)
+            .filter(Asset.scene_id == scene.id, Asset.asset_path == a["path"])
+            .one_or_none()
+        )
+        if existing_a is None:
+            db.add(Asset(
+                scene_id=scene.id,
+                asset_path=a["path"],
+                sha256=a["sha256"],
+                size_bytes=a["size_bytes"],
+                media_type=a["media_type"],
+            ))
+        else:
+            existing_a.sha256 = a["sha256"]
+            existing_a.size_bytes = a["size_bytes"]
         db.add(RevisionAsset(
             revision_id=rev.id,
             asset_path=a["path"],
