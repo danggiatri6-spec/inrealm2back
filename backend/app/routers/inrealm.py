@@ -3469,6 +3469,301 @@ def owner_purge_expired_scene_user_assets(
     }
 
 
+def _ensure_bot_and_deletion_tables(db: Session) -> None:
+    from sqlalchemy import text
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS inrealm_bot_notifications (
+            id VARCHAR(64) PRIMARY KEY,
+            avatar_uuid VARCHAR(64) NOT NULL DEFAULT '',
+            avatar_name VARCHAR(128) NOT NULL DEFAULT '',
+            message TEXT NOT NULL,
+            category VARCHAR(64) NOT NULL DEFAULT 'scene_delete_notice',
+            related_scene_id VARCHAR(64) NOT NULL DEFAULT '',
+            status VARCHAR(32) NOT NULL DEFAULT 'pending',
+            created_at VARCHAR(64) NOT NULL,
+            sent_at VARCHAR(64)
+        )
+    """))
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS inrealm_scene_deletions (
+            scene_id VARCHAR(64) PRIMARY KEY,
+            scheduled_delete_at VARCHAR(64) NOT NULL,
+            notified_count INTEGER NOT NULL DEFAULT 0,
+            created_at VARCHAR(64) NOT NULL
+        )
+    """))
+    db.commit()
+
+
+def _hard_delete_scene(db: Session, scene_id: str) -> None:
+    from sqlalchemy import text
+    from ..models import Asset, AssetGrant, PreviewTicket, RezzerScenePreset, SceneDeployment
+
+    db.query(RezzerScenePreset).filter(RezzerScenePreset.inrealm_scene_id == scene_id).delete(synchronize_session=False)
+    db.query(RegionBinding).filter(RegionBinding.scene_id == scene_id).delete(synchronize_session=False)
+    db.query(SceneDeployment).filter(SceneDeployment.scene_id == scene_id).delete(synchronize_session=False)
+    db.query(SceneAvatarGrant).filter(SceneAvatarGrant.scene_id == scene_id).delete(synchronize_session=False)
+    db.query(PreviewTicket).filter(PreviewTicket.scene_id == scene_id).delete(synchronize_session=False)
+    db.query(AssetGrant).filter(AssetGrant.scene_id == scene_id).delete(synchronize_session=False)
+    rev_ids = [r[0] for r in db.query(SceneRevision.id).filter(SceneRevision.scene_id == scene_id).all()]
+    if rev_ids:
+        db.query(RevisionAsset).filter(RevisionAsset.revision_id.in_(rev_ids)).delete(synchronize_session=False)
+    db.query(SceneRevision).filter(SceneRevision.scene_id == scene_id).delete(synchronize_session=False)
+    db.query(Asset).filter(Asset.scene_id == scene_id).delete(synchronize_session=False)
+    try:
+        db.execute(text("DELETE FROM inrealm_scene_deletions WHERE scene_id = :sid"), {"sid": scene_id})
+    except Exception:
+        pass
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is not None:
+        db.delete(scene)
+
+
+def _process_due_scene_deletions(db: Session) -> list[str]:
+    from sqlalchemy import text
+    _ensure_bot_and_deletion_tables(db)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    due_rows = db.execute(
+        text("SELECT scene_id FROM inrealm_scene_deletions WHERE scheduled_delete_at <= :now"),
+        {"now": now_iso},
+    ).fetchall()
+    deleted_ids: list[str] = []
+    for r in due_rows:
+        sid = r[0]
+        _hard_delete_scene(db, sid)
+        deleted_ids.append(sid)
+    if deleted_ids:
+        db.commit()
+    return deleted_ids
+
+
+class SafeDeleteSceneRequest(BaseModel):
+    mode: str = Field(default="immediate", pattern="^(immediate|replace|notify_5d)$")
+    replacement_scene_id: str = Field(default="", max_length=128)
+    custom_message: str = Field(default="", max_length=500)
+
+
+@router.get("/owner/scenes/{scene_id}/usage")
+def owner_get_scene_usage(
+    scene_id: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Check active parcel bindings & affected SL users before deleting a scene."""
+    from sqlalchemy import text
+
+    _process_due_scene_deletions(db)
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    bindings = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.scene_id == scene_id, RegionBinding.enabled.is_(True))
+        .all()
+    )
+    gw_ids = {b.gateway_id for b in bindings if b.gateway_id}
+    gw_map: dict[str, GatewayCredential] = {}
+    if gw_ids:
+        for gw in db.query(GatewayCredential).filter(GatewayCredential.id.in_(gw_ids)).all():
+            gw_map[gw.id] = gw
+    affected_users: list[dict[str, str]] = []
+    seen_users: set[str] = set()
+    for b in bindings:
+        gw = gw_map.get(b.gateway_id)
+        if gw is None:
+            continue
+        oid = (gw.owner_id or "").strip()
+        av_uuid = oid[len("avatar:"):] if oid.startswith("avatar:") else ""
+        av_name = (gw.label or "").strip()
+        if av_name.lower().startswith("avatar:"):
+            av_name = av_name[len("avatar:"):].strip()
+        key = av_uuid or av_name or gw.id
+        if key not in seen_users:
+            seen_users.add(key)
+            affected_users.append({
+                "avatar_uuid": av_uuid,
+                "avatar_name": av_name or gw.id,
+                "region_name": b.region_name or "",
+                "parcel_id": b.parcel_id or "",
+            })
+    sched = db.execute(
+        text("SELECT scheduled_delete_at, notified_count FROM inrealm_scene_deletions WHERE scene_id = :sid"),
+        {"sid": scene_id},
+    ).fetchone()
+    return {
+        "scene_id": scene.id,
+        "title": scene.title,
+        "status": scene.status,
+        "active_binding_count": len(bindings),
+        "affected_users": affected_users,
+        "scheduled_delete_at": sched[0] if sched else None,
+        "notified_count": int(sched[1]) if sched else 0,
+    }
+
+
+@router.post("/owner/scenes/{scene_id}/safe-delete")
+def owner_safe_delete_scene(
+    scene_id: str,
+    body: SafeDeleteSceneRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a scene immediately, replace it across active parcels first, or notify users and delete in 5 days."""
+    from sqlalchemy import text
+
+    _ensure_bot_and_deletion_tables(db)
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+
+    if body.mode == "replace":
+        rep_id = body.replacement_scene_id.strip()
+        if not rep_id or rep_id == scene_id:
+            raise HTTPException(status_code=422, detail="请选择一个有效的替换目标场景")
+        rep_scene = db.query(Scene).filter(Scene.id == rep_id).one_or_none()
+        if rep_scene is None:
+            raise HTTPException(status_code=404, detail="替换目标场景不存在")
+        replaced = (
+            db.query(RegionBinding)
+            .filter(RegionBinding.scene_id == scene_id)
+            .update({RegionBinding.scene_id: rep_id}, synchronize_session=False)
+        )
+        _hard_delete_scene(db, scene_id)
+        db.commit()
+        return {
+            "action": "replaced_and_deleted",
+            "deleted_scene_id": scene_id,
+            "replacement_scene_id": rep_id,
+            "replacement_title": rep_scene.title,
+            "rebound_count": int(replaced or 0),
+        }
+
+    if body.mode == "notify_5d":
+        usage = owner_get_scene_usage(scene_id, owner_id=owner_id, db=db)
+        now = datetime.now(timezone.utc)
+        delete_at = (now + timedelta(days=5)).isoformat()
+        now_iso = now.isoformat()
+        msg_text = body.custom_message.strip() or (
+            f"【InRealm 通知】您地块正在使用的场景「{scene.title}」将于 5 天内下线删除，"
+            "请在 5 天内打开 InRealm Controls 更换其他场景。"
+        )
+        notified = 0
+        for u in usage["affected_users"]:
+            if not u.get("avatar_uuid") and not u.get("avatar_name"):
+                continue
+            nid = new_opaque_id("notif_")
+            db.execute(
+                text(
+                    "INSERT INTO inrealm_bot_notifications "
+                    "(id, avatar_uuid, avatar_name, message, category, related_scene_id, status, created_at) "
+                    "VALUES (:id, :au, :an, :msg, 'scene_delete_notice', :sid, 'pending', :ts)"
+                ),
+                {
+                    "id": nid,
+                    "au": u.get("avatar_uuid") or "",
+                    "an": u.get("avatar_name") or "",
+                    "msg": msg_text,
+                    "sid": scene_id,
+                    "ts": now_iso,
+                },
+            )
+            notified += 1
+        scene.status = "pending_delete"
+        db.execute(
+            text("DELETE FROM inrealm_scene_deletions WHERE scene_id = :sid"),
+            {"sid": scene_id},
+        )
+        db.execute(
+            text(
+                "INSERT INTO inrealm_scene_deletions (scene_id, scheduled_delete_at, notified_count, created_at) "
+                "VALUES (:sid, :dt, :cnt, :ts)"
+            ),
+            {"sid": scene_id, "dt": delete_at, "cnt": notified, "ts": now_iso},
+        )
+        db.commit()
+        return {
+            "action": "scheduled_5d_delete",
+            "scene_id": scene_id,
+            "scheduled_delete_at": delete_at,
+            "notified_count": notified,
+            "message": msg_text,
+        }
+
+    # mode == "immediate"
+    _hard_delete_scene(db, scene_id)
+    db.commit()
+    return {"action": "deleted_immediately", "scene_id": scene_id}
+
+
+def _require_bot_or_owner(
+    x_inrealm_bot_key: str | None = Header(default=None, alias="X-InRealm-Bot-Key"),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> str:
+    bot_secret = os.getenv("INREALM_BOT_API_KEY", "").strip()
+    owner_secret = os.getenv("INREALM_OWNER_API_KEY", "").strip()
+    candidate = (x_inrealm_bot_key or x_api_key or "").strip()
+    if bot_secret and hmac.compare_digest(candidate, bot_secret):
+        return "bot"
+    if owner_secret and hmac.compare_digest(candidate, owner_secret):
+        return "owner"
+    raise HTTPException(status_code=401, detail="Invalid bot or owner API key")
+
+
+@router.get("/bot/pending-notifications")
+def bot_list_pending_notifications(
+    limit: int = 20,
+    _caller: str = Depends(_require_bot_or_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Poll endpoint for the always-online SL LSL Notifier Prim or SL Bot."""
+    from sqlalchemy import text
+
+    _process_due_scene_deletions(db)
+    safe_limit = max(1, min(int(limit), 50))
+    rows = db.execute(
+        text(
+            "SELECT id, avatar_uuid, avatar_name, message, category, related_scene_id, created_at "
+            "FROM inrealm_bot_notifications WHERE status = 'pending' ORDER BY created_at ASC LIMIT :lim"
+        ),
+        {"lim": safe_limit},
+    ).fetchall()
+    return {
+        "notifications": [
+            {
+                "id": r[0],
+                "avatar_uuid": r[1],
+                "avatar_name": r[2],
+                "message": r[3],
+                "category": r[4],
+                "related_scene_id": r[5],
+                "created_at": r[6],
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.post("/bot/notifications/{notif_id}/ack")
+def bot_ack_notification(
+    notif_id: str,
+    _caller: str = Depends(_require_bot_or_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Mark a queued SL IM notification as sent by the online Bot / LSL Notifier."""
+    from sqlalchemy import text
+
+    _ensure_bot_and_deletion_tables(db)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    res = db.execute(
+        text("UPDATE inrealm_bot_notifications SET status = 'sent', sent_at = :ts WHERE id = :id"),
+        {"ts": now_iso, "id": notif_id},
+    )
+    db.commit()
+    if (res.rowcount or 0) == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"ok": True, "id": notif_id, "status": "sent"}
+
+
 @router.delete("/scenes/{scene_id}")
 def delete_private_scene_for_avatar(
     scene_id: str,
