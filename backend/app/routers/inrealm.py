@@ -3942,22 +3942,35 @@ def _build_public_scene_payload(db: Session, s: Scene, base_url: str) -> dict[st
     }
 
 
+def _public_base_url(request: Request) -> str:
+    base_url = str(request.base_url).rstrip("/")
+    if base_url.startswith("http://") and "localhost" not in base_url and "127.0.0.1" not in base_url:
+        base_url = "https://" + base_url[len("http://"):]
+    return base_url
+
+
 @router.get("/public/scenes")
 def list_public_inrealm_scenes(
     request: Request,
     db: Session = Depends(get_db),
-) -> dict[str, Any]:
+) -> Response:
     """Public read-only catalog of published InRealm Public Scenes for automatic sync to inrealm.cc (Imago Web)."""
-    base_url = str(request.base_url).rstrip("/")
+    from fastapi.responses import JSONResponse
+
+    base_url = _public_base_url(request)
     rows = (
         db.query(Scene)
         .filter(Scene.visibility == "public", Scene.status == "published")
         .order_by(Scene.updated_at.desc())
         .all()
     )
-    return {
-        "scenes": [_build_public_scene_payload(db, s, base_url) for s in rows],
-    }
+    return JSONResponse(
+        content={"scenes": [_build_public_scene_payload(db, s, base_url) for s in rows]},
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "no-cache",
+        },
+    )
 
 
 @router.get("/public/scenes/{scene_id}")
@@ -3965,8 +3978,10 @@ def get_public_inrealm_scene(
     scene_id: str,
     request: Request,
     db: Session = Depends(get_db),
-) -> dict[str, Any]:
+) -> Response:
     """Fetch one published InRealm Public Scene manifest and public GLB asset URLs for inrealm.cc."""
+    from fastapi.responses import JSONResponse
+
     s = (
         db.query(Scene)
         .filter(Scene.id == scene_id, Scene.visibility == "public", Scene.status == "published")
@@ -3974,8 +3989,14 @@ def get_public_inrealm_scene(
     )
     if s is None:
         raise HTTPException(status_code=404, detail="Public scene not found")
-    base_url = str(request.base_url).rstrip("/")
-    return _build_public_scene_payload(db, s, base_url)
+    base_url = _public_base_url(request)
+    return JSONResponse(
+        content=_build_public_scene_payload(db, s, base_url),
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "no-cache",
+        },
+    )
 
 
 @router.get("/public/scenes/{scene_id}/asset")
