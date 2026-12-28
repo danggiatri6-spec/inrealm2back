@@ -3821,6 +3821,142 @@ def bot_ack_notification(
     return {"ok": True, "id": notif_id, "status": "sent"}
 
 
+def _build_public_scene_payload(db: Session, s: Scene, base_url: str) -> dict[str, Any]:
+    from urllib.parse import quote
+    rev = (
+        db.query(SceneRevision)
+        .filter(SceneRevision.scene_id == s.id, SceneRevision.revision_number == s.current_revision)
+        .one_or_none()
+    )
+    manifest: dict[str, Any] = {}
+    if rev is not None:
+        try:
+            manifest = json.loads(rev.manifest_json or "{}")
+        except Exception:
+            manifest = {}
+    gt = str(manifest.get("ground_type") or "ocean")
+    raw_caps = manifest.get("capabilities") if isinstance(manifest.get("capabilities"), dict) else None
+    caps = (
+        {
+            "sky": bool(raw_caps.get("sky", True)),
+            "ocean": bool(raw_caps.get("ocean", gt == "ocean")),
+            "river_lake": bool(raw_caps.get("river_lake", False)),
+            "season": bool(raw_caps.get("season", False)),
+        }
+        if raw_caps is not None
+        else {"sky": True, "ocean": bool(manifest.get("ocean_enabled", gt != "land_only")), "river_lake": False, "season": False}
+    )
+    assets_out: list[dict[str, Any]] = []
+    if rev is not None:
+        for ra in db.query(RevisionAsset).filter(RevisionAsset.revision_id == rev.id).all():
+            assets_out.append({
+                "path": ra.asset_path,
+                "sha256": ra.sha256,
+                "size_bytes": int(ra.size_bytes or 0),
+                "media_type": ra.media_type or "model/gltf-binary",
+                "url": f"{base_url}/api/v1/inrealm/public/scenes/{quote(s.id)}/asset?path={quote(ra.asset_path)}",
+            })
+    creator_name = "InRealm"
+    oid = (s.owner_id or "").strip()
+    if oid.startswith("avatar:"):
+        desc = (s.description or "").strip()
+        for marker in ("saved by ", "updated by "):
+            idx = desc.lower().find(marker)
+            if idx >= 0:
+                creator_name = desc[idx + len(marker):].strip() or creator_name
+                break
+    return {
+        "scene_id": s.id,
+        "title": s.title,
+        "description": s.description or "",
+        "creator_name": creator_name,
+        "current_revision": s.current_revision,
+        "ground_type": gt,
+        "capabilities": caps,
+        "model_count": len(((manifest.get("content") or {}).get("models")) or []),
+        "manifest": manifest,
+        "assets": assets_out,
+        "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+    }
+
+
+@router.get("/public/scenes")
+def list_public_inrealm_scenes(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Public read-only catalog of published InRealm Public Scenes for automatic sync to inrealm.cc (Imago Web)."""
+    base_url = str(request.base_url).rstrip("/")
+    rows = (
+        db.query(Scene)
+        .filter(Scene.visibility == "public", Scene.status == "published")
+        .order_by(Scene.updated_at.desc())
+        .all()
+    )
+    return {
+        "scenes": [_build_public_scene_payload(db, s, base_url) for s in rows],
+    }
+
+
+@router.get("/public/scenes/{scene_id}")
+def get_public_inrealm_scene(
+    scene_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Fetch one published InRealm Public Scene manifest and public GLB asset URLs for inrealm.cc."""
+    s = (
+        db.query(Scene)
+        .filter(Scene.id == scene_id, Scene.visibility == "public", Scene.status == "published")
+        .one_or_none()
+    )
+    if s is None:
+        raise HTTPException(status_code=404, detail="Public scene not found")
+    base_url = str(request.base_url).rstrip("/")
+    return _build_public_scene_payload(db, s, base_url)
+
+
+@router.get("/public/scenes/{scene_id}/asset")
+def download_public_inrealm_scene_asset(
+    scene_id: str,
+    path: str,
+    db: Session = Depends(get_db),
+) -> Response:
+    """Serve a GLB asset belonging to a published Public Scene with CORS for Three.js / inrealm.cc."""
+    s = (
+        db.query(Scene)
+        .filter(Scene.id == scene_id, Scene.visibility == "public", Scene.status == "published")
+        .one_or_none()
+    )
+    if s is None:
+        raise HTTPException(status_code=404, detail="Public scene not found")
+    rev = (
+        db.query(SceneRevision)
+        .filter(SceneRevision.scene_id == s.id, SceneRevision.revision_number == s.current_revision)
+        .one_or_none()
+    )
+    if rev is None:
+        raise HTTPException(status_code=404, detail="Revision not found")
+    ra = (
+        db.query(RevisionAsset)
+        .filter(RevisionAsset.revision_id == rev.id, RevisionAsset.asset_path == path)
+        .one_or_none()
+    )
+    if ra is None:
+        raise HTTPException(status_code=404, detail="Asset not found in public scene")
+    data = storage.get_bytes(ra.sha256)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Asset blob missing from storage")
+    return Response(
+        content=data,
+        media_type=ra.media_type or "model/gltf-binary",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+
+
 @router.delete("/scenes/{scene_id}")
 def delete_private_scene_for_avatar(
     scene_id: str,
