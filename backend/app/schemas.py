@@ -59,6 +59,7 @@ class SceneOut(BaseModel):
     source_scene_id: str | None
     ground_type: str = ""
     model_count: int = 0
+    creator_name: str = ""
     created_at: datetime
     updated_at: datetime
 

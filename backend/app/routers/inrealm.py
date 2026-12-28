@@ -1395,6 +1395,203 @@ def owner_set_scene_user_role(
     return _scene_user_to_dict(row)
 
 
+def _resolve_avatar_owner_keys(db: Session, avatar_name: str) -> set[str]:
+    """Find all 'avatar:<uuid>' owner_id keys belonging to a Scene User avatar_name."""
+    norm = _normalize_avatar_name(avatar_name)
+    owner_keys: set[str] = set()
+    if not norm:
+        return owner_keys
+    gws = (
+        db.query(GatewayCredential)
+        .filter(GatewayCredential.owner_id.like("avatar:%"))
+        .all()
+    )
+    for gw in gws:
+        raw_lbl = (gw.label or "").strip()
+        if raw_lbl.lower().startswith("avatar:"):
+            raw_lbl = raw_lbl[len("avatar:"):].strip()
+        if _normalize_avatar_name(raw_lbl) == norm:
+            owner_keys.add(gw.owner_id)
+    # Also inspect scenes whose description records 'saved by <avatar_name>'
+    for s in db.query(Scene).filter(Scene.owner_id.like("avatar:%")).all():
+        desc = (s.description or "").strip()
+        marker = "saved by "
+        idx = desc.lower().find(marker)
+        if idx >= 0 and _normalize_avatar_name(desc[idx + len(marker):]) == norm:
+            owner_keys.add(s.owner_id)
+    return owner_keys
+
+
+@router.get("/owner/scene-users/{avatar_name}/assets")
+def owner_list_scene_user_assets(
+    avatar_name: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List all uploaded 3D GLB models and saved presets/scenes belonging to one Scene User."""
+    from sqlalchemy import text
+    from ..models import Asset
+
+    _ensure_asset_library_table(db)
+    norm = _normalize_avatar_name(avatar_name)
+    owner_keys = _resolve_avatar_owner_keys(db, norm)
+
+    models_out: list[dict[str, Any]] = []
+    seen_sha: set[str] = set()
+    if owner_keys:
+        for ok in sorted(owner_keys):
+            lib_rows = db.execute(
+                text(
+                    "SELECT id, name, filename, sha256, size_bytes, media_type, created_at "
+                    "FROM inrealm_asset_library WHERE owner_id = :o ORDER BY created_at DESC"
+                ),
+                {"o": ok},
+            ).fetchall()
+            for r in lib_rows:
+                seen_sha.add(r[3])
+                models_out.append({
+                    "id": r[0],
+                    "name": r[1],
+                    "filename": r[2],
+                    "sha256": r[3],
+                    "size_bytes": int(r[4]),
+                    "media_type": r[5],
+                    "created_at": r[6],
+                    "source": "library",
+                    "deletable": True,
+                })
+
+    scenes_out: list[dict[str, Any]] = []
+    user_scenes = (
+        db.query(Scene)
+        .filter(Scene.owner_id.in_(owner_keys))
+        .order_by(Scene.updated_at.desc())
+        .all()
+        if owner_keys
+        else []
+    )
+    scene_ids = [s.id for s in user_scenes]
+    for s in user_scenes:
+        scenes_out.append({
+            "id": s.id,
+            "title": s.title,
+            "visibility": s.visibility or "private",
+            "status": s.status or "published",
+            "current_revision": s.current_revision,
+            "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+        })
+    if scene_ids:
+        for a in db.query(Asset).filter(Asset.scene_id.in_(scene_ids)).all():
+            if a.sha256 in seen_sha:
+                continue
+            seen_sha.add(a.sha256)
+            fname = (a.asset_path or "").rsplit("/", 1)[-1] or a.asset_path
+            models_out.append({
+                "id": f"scene_asset:{a.scene_id}:{a.asset_path}",
+                "name": fname.rsplit(".", 1)[0],
+                "filename": fname,
+                "sha256": a.sha256,
+                "size_bytes": int(a.size_bytes or 0),
+                "media_type": a.media_type or "model/gltf-binary",
+                "created_at": None,
+                "source": "scene",
+                "scene_id": a.scene_id,
+                "deletable": False,
+            })
+
+    return {
+        "avatar_name": norm,
+        "owner_keys": sorted(owner_keys),
+        "models": models_out,
+        "scenes": scenes_out,
+    }
+
+
+@router.delete("/owner/scene-users/{avatar_name}/assets/{asset_id}")
+def owner_delete_scene_user_asset(
+    avatar_name: str,
+    asset_id: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Admin deletes a GLB model uploaded by a Scene User."""
+    from sqlalchemy import text
+
+    _ensure_asset_library_table(db)
+    owner_keys = _resolve_avatar_owner_keys(db, avatar_name)
+    deleted = 0
+    for ok in owner_keys:
+        res = db.execute(
+            text("DELETE FROM inrealm_asset_library WHERE id = :id AND owner_id = :o"),
+            {"id": asset_id, "o": ok},
+        )
+        deleted += res.rowcount or 0
+    if deleted == 0:
+        # Fallback: allow admin to delete by id directly if it belongs to any avatar:* owner
+        res = db.execute(
+            text("DELETE FROM inrealm_asset_library WHERE id = :id AND owner_id LIKE 'avatar:%'"),
+            {"id": asset_id},
+        )
+        deleted = res.rowcount or 0
+    db.commit()
+    if deleted == 0:
+        raise HTTPException(status_code=404, detail="User model asset not found")
+    return {"ok": True, "id": asset_id}
+
+
+@router.post("/assets/upload", status_code=status.HTTP_201_CREATED)
+async def avatar_upload_glb_asset(
+    file: UploadFile = File(...),
+    name: str = Form(default=""),
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Allow an authorized SL Scene User (User or Creator) to upload a local .glb model to cloud storage."""
+    from sqlalchemy import text
+
+    _require_scene_rez_avatar(db, identity)
+    _ensure_asset_library_table(db)
+    raw_filename = (file.filename or "model.glb").strip()
+    if not raw_filename.lower().endswith(".glb"):
+        raise HTTPException(status_code=422, detail="Only .glb files are supported")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=422, detail="Empty GLB file")
+    digest = storage.sha256_bytes(data)
+    if not storage.exists(digest):
+        storage.put_bytes(data)
+    display_name = name.strip() or raw_filename.rsplit(".", 1)[0]
+    asset_id = new_opaque_id("uasset_")
+    owner_key = f"avatar:{identity.avatar_uuid}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    db.execute(
+        text(
+            "INSERT INTO inrealm_asset_library (id, owner_id, name, filename, sha256, size_bytes, media_type, created_at) "
+            "VALUES (:id, :o, :n, :fn, :sha, :sz, 'model/gltf-binary', :ts)"
+        ),
+        {
+            "id": asset_id,
+            "o": owner_key,
+            "n": display_name,
+            "fn": raw_filename,
+            "sha": digest,
+            "sz": len(data),
+            "ts": now_iso,
+        },
+    )
+    db.commit()
+    return {
+        "id": asset_id,
+        "name": display_name,
+        "filename": raw_filename,
+        "asset_path": f"assets/models/{raw_filename}",
+        "sha256": digest,
+        "size_bytes": len(data),
+        "media_type": "model/gltf-binary",
+        "created_at": now_iso,
+    }
+
+
 @router.post("/owner/scene-users/{avatar_name}/topup")
 def owner_topup_scene_user(
     avatar_name: str,
@@ -2612,6 +2809,7 @@ class ComposeSceneRequest(BaseModel):
     description: str = Field(default="", max_length=512)
     visibility: str = Field(default="public", pattern="^(public|unlisted|private)$")
     ground_type: str = Field(default="forest_glade", max_length=64)
+    capabilities: dict[str, bool] | None = None
     items: list[ComposeSceneItem] = Field(default_factory=list)
 
 
@@ -2804,11 +3002,19 @@ def owner_compose_scene(
             "scale": [scl, scl, scl],
         })
 
+    gt = (body.ground_type or "forest_glade").strip()
+    caps = body.capabilities or {
+        "sky": True,
+        "ocean": gt == "ocean",
+        "river_lake": gt in ("stream_valley", "alpine_valley"),
+        "season": False,
+    }
     manifest = {
         "format": "inrealm-scene-pack",
         "formatVersion": 1,
         "scene": {"id": scene_id, "title": clean_title},
-        "ground_type": (body.ground_type or "forest_glade").strip(),
+        "ground_type": gt,
+        "capabilities": caps,
         "content": {"models": models_manifest},
     }
 

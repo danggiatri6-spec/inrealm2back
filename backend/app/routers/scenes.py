@@ -95,6 +95,8 @@ def list_scenes(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> list[SceneOut]:
+    from ..models import GatewayCredential
+
     q = db.query(Scene)
     if owner_id != "local-owner":
         q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin", "local-owner"]))
@@ -111,12 +113,41 @@ def list_scenes(
             except Exception:
                 gt, mc = "", 0
             rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc)
+
+    # Resolve avatar:<uuid> owner_ids to friendly SL avatar names
+    avatar_name_by_owner: dict[str, str] = {}
+    avatar_owner_keys = {s.owner_id for s in rows if (s.owner_id or "").startswith("avatar:")}
+    if avatar_owner_keys:
+        gws = (
+            db.query(GatewayCredential)
+            .filter(GatewayCredential.owner_id.in_(avatar_owner_keys))
+            .all()
+        )
+        for gw in gws:
+            lbl = (gw.label or "").strip()
+            if lbl.lower().startswith("avatar:"):
+                lbl = lbl[len("avatar:"):].strip()
+            if lbl:
+                avatar_name_by_owner[gw.owner_id] = lbl
+
     out: list[SceneOut] = []
     for s in rows:
         item = _scene_out(s)
         gt, mc = rev_info.get((s.id, s.current_revision), ("", 0))
         item.ground_type = gt
         item.model_count = mc
+        oid = (s.owner_id or "").strip()
+        if oid.startswith("avatar:"):
+            cname = avatar_name_by_owner.get(oid, "")
+            if not cname:
+                desc = (s.description or "").strip()
+                marker = "saved by "
+                idx = desc.lower().find(marker)
+                if idx >= 0:
+                    cname = desc[idx + len(marker):].strip()
+            item.creator_name = cname or oid[len("avatar:"):]
+        else:
+            item.creator_name = "管理员"
         out.append(item)
     return out
 
