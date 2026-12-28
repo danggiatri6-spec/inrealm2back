@@ -2893,8 +2893,9 @@ def seed_builtin_forest_assets_and_scene() -> None:
                 alpine_manifest["scene"]["name"] = "Snow Mountain River Valley (雪山河谷)"
             alpine_manifest["ground_type"] = "alpine_valley"
             alpine_manifest["ocean_enabled"] = False
+            alpine_manifest["content"] = {"models": []}
             alpine_manifest["env_settings"] = {
-                "ground_biome": 7,
+                "ground_biome": 11,
                 "slope": 1.25,
                 "cloud": 0.85,
                 "sun": 0.58,
