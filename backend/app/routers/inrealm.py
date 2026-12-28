@@ -924,6 +924,7 @@ class RezSceneRequest(BaseModel):
     elevation_mode: str = Field(default="parcel_ground", max_length=32)
     fixed_altitude_m: float | None = None
     hide_outside_parcel: bool = True
+    confirm_extra_slot: bool = False
 
 
 def _avatar_gateway_id(db: Session, identity: SLIdentity) -> str:
@@ -1219,6 +1220,11 @@ def _scene_user_to_dict(
     role = (getattr(r, "role", "user") or "user").strip().lower()
     if role not in ("user", "creator"):
         role = "user"
+    overdue_days = 0
+    if balance < 0 and r.last_billed_at is not None:
+        last_dt = r.last_billed_at if r.last_billed_at.tzinfo is not None else r.last_billed_at.replace(tzinfo=timezone.utc)
+        overdue_days = max(0, (datetime.now(timezone.utc) - (last_dt + timedelta(days=7))).days)
+    purge_eligible = balance < 0 and overdue_days >= 30
     return {
         "avatar_name": r.avatar_name,
         "label": r.label or "",
@@ -1233,6 +1239,8 @@ def _scene_user_to_dict(
         "last_billed_at": r.last_billed_at.isoformat() if r.last_billed_at else None,
         "next_bill_at": next_bill.isoformat() if next_bill else None,
         "billing_status": status_label,
+        "overdue_days": overdue_days,
+        "purge_eligible": purge_eligible,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "active_bindings": bindings,
         "bound_parcel_count": bound_parcel_count,
@@ -1757,7 +1765,7 @@ def rez_scene_for_avatar(
             wait_min = max(1, (int(trial.get("cooldown_remaining_sec", 0)) + 59) // 60)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Free 5-minute trial ended. Try again in {wait_min} min, or click 'Pay for This Parcel' to keep using scenes now.",
+                detail=f"Free 5-minute trial ended. Try again in {wait_min} min, or click 'Pay for InRealm Scene' to keep using scenes now.",
             )
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
@@ -1788,10 +1796,19 @@ def rez_scene_for_avatar(
 
     gw_id = _avatar_gateway_id(db, identity)
 
-    # Enforce per-user parcel quota (default 1 parcel per user).
-    # Switching scenes on an ALREADY active parcel is free; rezzing on a NEW parcel
-    # requires either 'Change Parcel' (move) or 'Pay for This Parcel' (increase quota).
+    # Enforce strict billing & per-user parcel quota (no grace period for negative balance).
+    # - Negative balance -> block Rez immediately and prompt Pay for InRealm Scene.
+    # - Switching scenes on an ALREADY active parcel -> free (no extra slot).
+    # - Rezzing on a NEW parcel beyond max_concurrent_scenes -> require explicit confirmation (65 L$/week).
     allowed_row = _get_allowed_avatar_row(db, identity)
+    if allowed_row is not None and int(allowed_row.paid_balance_linden or 0) < 0:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=(
+                f"账户已欠费（余额 L${int(allowed_row.paid_balance_linden or 0)}），已暂停 Rez 权限（无宽限期）。"
+                "请先点击「Pay for InRealm Scene」充值；欠费满 1 个月后个人预设与模型将被清理。"
+            ),
+        )
     max_parcels = max(1, int(allowed_row.max_concurrent_scenes or 1)) if allowed_row is not None else 1
     weekly_cost = int(allowed_row.price_linden_per_week_scene or 65) if allowed_row is not None else 65
     active_gw_bindings = (
@@ -1805,14 +1822,24 @@ def rez_scene_for_avatar(
     }
     target_slot = (target_region.lower(), target_parcel.lower())
     if target_slot not in active_slots and len(active_slots) >= max_parcels:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=(
-                f"Parcel limit reached ({len(active_slots)}/{max_parcels} active parcel). "
-                f"Click 'Change Parcel' to move your active scene here, or 'Pay for This Parcel' "
-                f"(L${weekly_cost}/week) to add another parcel."
-            ),
-        )
+        if not body.confirm_extra_slot:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"EXTRA_PARCEL_FEE_REQUIRED: 每个 Parcel 捆绑 Scene 需要单独计费，费用为 {weekly_cost} L$/week，请确认。"
+                    "（或点击「Change Parcel」转移原地块，或点击「Pay for InRealm Scene」充值）"
+                ),
+            )
+        if allowed_row is not None:
+            bal = int(allowed_row.paid_balance_linden or 0)
+            if bal < weekly_cost:
+                raise HTTPException(
+                    status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                    detail=f"余额不足（当前 L${bal}，新增 Parcel 需 L${weekly_cost}/week），请先点击「Pay for InRealm Scene」充值。",
+                )
+            allowed_row.max_concurrent_scenes = len(active_slots) + 1
+            allowed_row.paid_balance_linden = bal - weekly_cost
+            db.flush()
 
     # Determine whether the request carries an explicit placement override or defaults.
     is_default_zero_placement = (
@@ -3280,6 +3307,166 @@ def seed_builtin_forest_assets_and_scene() -> None:
         db.commit()
     finally:
         db.close()
+
+
+class RegionStackFloorSpec(BaseModel):
+    floor: int = Field(ge=1, le=200)
+    z: float = Field(ge=0.0, le=4096.0)
+    scene_id: str = Field(min_length=1, max_length=128)
+
+
+class RegionStackDeployRequest(BaseModel):
+    region_name: str = Field(min_length=1, max_length=128)
+    center_x: float = Field(default=128.0, ge=0.0, le=256.0)
+    center_y: float = Field(default=128.0, ge=0.0, le=256.0)
+    first_floor_z: float = Field(default=200.0, ge=0.0, le=4096.0)
+    step_z: float = Field(default=200.0, ge=30.0, le=2000.0)
+    max_z: float = Field(default=3800.0, ge=30.0, le=4096.0)
+    replace_existing: bool = True
+    floors: list[RegionStackFloorSpec] = Field(default_factory=list)
+
+
+@router.post("/owner/region-stack/deploy", status_code=status.HTTP_201_CREATED)
+def owner_deploy_region_stack(
+    body: RegionStackDeployRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """One-click deploy vertical multi-floor scenes across a single SL Region."""
+    region_name = body.region_name.strip()
+    if not body.floors:
+        raise HTTPException(status_code=422, detail="At least one floor must be specified")
+
+    # Resolve or auto-provision an owner gateway for stacked region bindings
+    gw = (
+        db.query(GatewayCredential)
+        .filter(GatewayCredential.owner_id == owner_id, GatewayCredential.revoked.is_(False))
+        .order_by(GatewayCredential.created_at.asc())
+        .first()
+    )
+    if gw is None:
+        gw_id = f"gw_stack_{hashlib.sha256(owner_id.encode('utf-8')).hexdigest()[:12]}"
+        gw = db.query(GatewayCredential).filter(GatewayCredential.id == gw_id).one_or_none()
+        if gw is None:
+            gw = GatewayCredential(
+                id=gw_id,
+                owner_id=owner_id,
+                token_hash=hash_token(f"owner-stack:{owner_id}:{new_opaque_id('gw_')}"),
+                label="Owner Multi-Floor Stack Gateway",
+                revoked=False,
+            )
+            db.add(gw)
+            db.flush()
+
+    if body.replace_existing:
+        db.query(RegionBinding).filter(
+            RegionBinding.region_name == region_name,
+            RegionBinding.gateway_id == gw.id,
+        ).delete(synchronize_session=False)
+
+    scene_ids = {f.scene_id for f in body.floors}
+    valid_scenes = {s.id for s in db.query(Scene).filter(Scene.id.in_(scene_ids)).all()}
+    created_bindings: list[dict[str, Any]] = []
+    for f in body.floors:
+        if f.scene_id not in valid_scenes:
+            raise HTTPException(status_code=404, detail=f"Scene '{f.scene_id}' not found")
+        if f.z > body.max_z + 0.01:
+            continue
+        b = RegionBinding(
+            gateway_id=gw.id,
+            scene_id=f.scene_id,
+            region_name=region_name,
+            parcel_id=f"floor_{f.floor}",
+            anchor_x=float(body.center_x),
+            anchor_y=float(body.center_y),
+            anchor_z=float(f.z),
+            placement_mode="manual_anchor",
+            elevation_mode="fixed_altitude",
+            fixed_altitude_m=float(f.z),
+            enabled=True,
+        )
+        db.add(b)
+        db.flush()
+        created_bindings.append({
+            "binding_id": b.id,
+            "floor": f.floor,
+            "z": float(f.z),
+            "scene_id": f.scene_id,
+        })
+    db.commit()
+    return {
+        "region_name": region_name,
+        "center": [body.center_x, body.center_y],
+        "deployed_count": len(created_bindings),
+        "floors": created_bindings,
+    }
+
+
+@router.delete("/owner/region-stack/{region_name}")
+def owner_clear_region_stack(
+    region_name: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Remove all stacked floor bindings for a given SL Region."""
+    clean_region = region_name.strip()
+    deleted = (
+        db.query(RegionBinding)
+        .filter(
+            RegionBinding.region_name == clean_region,
+            RegionBinding.parcel_id.like("floor_%"),
+        )
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {"region_name": clean_region, "deleted_bindings": int(deleted or 0)}
+
+
+@router.post("/owner/scene-users/{avatar_name}/purge-expired")
+def owner_purge_expired_scene_user_assets(
+    avatar_name: str,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Purge private presets and uploaded GLB models for a user overdue >= 30 days (1 month)."""
+    from sqlalchemy import text
+    from ..models import Asset, AssetGrant, PreviewTicket, RezzerScenePreset, SceneDeployment
+
+    _ensure_asset_library_table(db)
+    norm = _normalize_avatar_name(avatar_name)
+    owner_keys = _resolve_avatar_owner_keys(db, norm)
+    deleted_models = 0
+    deleted_presets = 0
+    for ok in owner_keys:
+        res = db.execute(text("DELETE FROM inrealm_asset_library WHERE owner_id = :o"), {"o": ok})
+        deleted_models += res.rowcount or 0
+    if owner_keys:
+        priv_scenes = (
+            db.query(Scene)
+            .filter(Scene.owner_id.in_(owner_keys), Scene.visibility != "public")
+            .all()
+        )
+        for s in priv_scenes:
+            sid = s.id
+            db.query(RezzerScenePreset).filter(RezzerScenePreset.inrealm_scene_id == sid).delete(synchronize_session=False)
+            db.query(RegionBinding).filter(RegionBinding.scene_id == sid).delete(synchronize_session=False)
+            db.query(SceneDeployment).filter(SceneDeployment.scene_id == sid).delete(synchronize_session=False)
+            db.query(SceneAvatarGrant).filter(SceneAvatarGrant.scene_id == sid).delete(synchronize_session=False)
+            db.query(PreviewTicket).filter(PreviewTicket.scene_id == sid).delete(synchronize_session=False)
+            db.query(AssetGrant).filter(AssetGrant.scene_id == sid).delete(synchronize_session=False)
+            rev_ids = [r[0] for r in db.query(SceneRevision.id).filter(SceneRevision.scene_id == sid).all()]
+            if rev_ids:
+                db.query(RevisionAsset).filter(RevisionAsset.revision_id.in_(rev_ids)).delete(synchronize_session=False)
+            db.query(SceneRevision).filter(SceneRevision.scene_id == sid).delete(synchronize_session=False)
+            db.query(Asset).filter(Asset.scene_id == sid).delete(synchronize_session=False)
+            db.delete(s)
+            deleted_presets += 1
+    db.commit()
+    return {
+        "avatar_name": norm,
+        "deleted_models": deleted_models,
+        "deleted_presets": deleted_presets,
+    }
 
 
 @router.delete("/scenes/{scene_id}")
