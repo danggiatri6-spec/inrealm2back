@@ -2883,58 +2883,86 @@ def seed_builtin_forest_assets_and_scene() -> None:
                     media_type=a["media_type"],
                 ))
 
-        # 3. Ensure the Snow Mountain River Valley (雪山河谷) Public Scene exists and is published
-        alpine_id = "scene_alpine_valley"
-        alpine_scene = db.query(Scene).filter(Scene.id == alpine_id).one_or_none()
-        if alpine_scene is None:
-            alpine_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(alpine_manifest.get("scene"), dict):
-                alpine_manifest["scene"]["id"] = alpine_id
-                alpine_manifest["scene"]["name"] = "Snow Mountain River Valley (雪山河谷)"
-            alpine_manifest["ground_type"] = "alpine_valley"
-            alpine_manifest["ocean_enabled"] = False
-            alpine_manifest["content"] = {"models": []}
-            alpine_manifest["env_settings"] = {
-                "ground_biome": 11,
-                "slope": 1.25,
-                "cloud": 0.85,
-                "sun": 0.58,
-                "grass_height": 0.52,
-                "flowers": 0.45,
-            }
-            alpine_scene = Scene(
-                id=alpine_id,
-                owner_id=owner_id,
-                title="Snow Mountain River Valley (雪山河谷)",
-                description="Snow-capped alpine peaks, crystal river valley, flat 68x68m meadow, and TreeGen woodland.",
-                visibility="public",
-                status="published",
-                current_revision=1,
-            )
-            db.add(alpine_scene)
-            db.flush()
-            alpine_rev = SceneRevision(
-                scene_id=alpine_scene.id,
-                revision_number=1,
-                manifest_json=json.dumps(alpine_manifest, ensure_ascii=False),
-            )
-            db.add(alpine_rev)
-            db.flush()
-            for a in glb_meta:
-                db.add(Asset(
+        # 3. Ensure the Snow Mountain River Valley (雪山河谷) Public Scene uses the final GLB terrain + TreeGen pack
+        alpine_dir = Path(__file__).resolve().parent.parent / "builtin_assets" / "alpine_valley_scene"
+        alpine_manifest_path = alpine_dir / "manifest.json"
+        alpine_terrain_glb = alpine_dir / "assets" / "models" / "alpine_terrain.glb"
+        if alpine_manifest_path.exists() and alpine_terrain_glb.exists():
+            terrain_raw = alpine_terrain_glb.read_bytes()
+            terrain_sha = hashlib.sha256(terrain_raw).hexdigest()
+            put_bytes(terrain_sha, terrain_raw)
+            alpine_assets = list(glb_meta) + [{
+                "path": "assets/models/alpine_terrain.glb",
+                "sha256": terrain_sha,
+                "size_bytes": len(terrain_raw),
+                "media_type": "model/gltf-binary",
+            }]
+            alpine_id = "scene_alpine_valley"
+            alpine_scene = db.query(Scene).filter(Scene.id == alpine_id).one_or_none()
+            alpine_manifest = json.loads(alpine_manifest_path.read_text(encoding="utf-8"))
+            needs_upgrade = alpine_scene is None
+            if alpine_scene is not None:
+                cur_rev = (
+                    db.query(SceneRevision)
+                    .filter(
+                        SceneRevision.scene_id == alpine_scene.id,
+                        SceneRevision.revision_number == alpine_scene.current_revision,
+                    )
+                    .one_or_none()
+                )
+                if cur_rev is None or "alpine_terrain.glb" not in (cur_rev.manifest_json or ""):
+                    needs_upgrade = True
+            if needs_upgrade:
+                if alpine_scene is None:
+                    alpine_scene = Scene(
+                        id=alpine_id,
+                        owner_id=owner_id,
+                        title="Snow Mountain River Valley (雪山河谷)",
+                        description="Final Snow Mountain River Valley GLB terrain (meadow grass PBR, river channel, snow peaks) + TreeGen woodland.",
+                        visibility="public",
+                        status="published",
+                        current_revision=1,
+                    )
+                    db.add(alpine_scene)
+                    db.flush()
+                    next_rev_num = 1
+                else:
+                    next_rev_num = (alpine_scene.current_revision or 0) + 1
+                    alpine_scene.current_revision = next_rev_num
+                    alpine_scene.status = "published"
+                    alpine_scene.visibility = "public"
+                    db.flush()
+                alpine_rev = SceneRevision(
                     scene_id=alpine_scene.id,
-                    asset_path=a["path"],
-                    sha256=a["sha256"],
-                    size_bytes=a["size_bytes"],
-                    media_type=a["media_type"],
-                ))
-                db.add(RevisionAsset(
-                    revision_id=alpine_rev.id,
-                    asset_path=a["path"],
-                    sha256=a["sha256"],
-                    size_bytes=a["size_bytes"],
-                    media_type=a["media_type"],
-                ))
+                    revision_number=next_rev_num,
+                    manifest_json=json.dumps(alpine_manifest, ensure_ascii=False),
+                )
+                db.add(alpine_rev)
+                db.flush()
+                for a in alpine_assets:
+                    existing_asset = (
+                        db.query(Asset)
+                        .filter(Asset.scene_id == alpine_scene.id, Asset.asset_path == a["path"])
+                        .one_or_none()
+                    )
+                    if existing_asset is None:
+                        db.add(Asset(
+                            scene_id=alpine_scene.id,
+                            asset_path=a["path"],
+                            sha256=a["sha256"],
+                            size_bytes=a["size_bytes"],
+                            media_type=a["media_type"],
+                        ))
+                    else:
+                        existing_asset.sha256 = a["sha256"]
+                        existing_asset.size_bytes = a["size_bytes"]
+                    db.add(RevisionAsset(
+                        revision_id=alpine_rev.id,
+                        asset_path=a["path"],
+                        sha256=a["sha256"],
+                        size_bytes=a["size_bytes"],
+                        media_type=a["media_type"],
+                    ))
         db.commit()
     finally:
         db.close()
