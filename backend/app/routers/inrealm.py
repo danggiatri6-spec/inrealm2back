@@ -1547,6 +1547,61 @@ def owner_delete_scene_user_asset(
     return {"ok": True, "id": asset_id}
 
 
+def _dedupe_asset_filename(db: Session, raw_filename: str, display_name: str) -> tuple[str, str]:
+    """If a different mesh already uses raw_filename, auto-rename to stem_2.glb, stem_3.glb, ..."""
+    from sqlalchemy import text
+
+    rows = db.execute(text("SELECT filename FROM inrealm_asset_library")).fetchall()
+    existing_lower = {(r[0] or "").strip().lower() for r in rows if r and r[0]}
+    if raw_filename.lower() not in existing_lower:
+        return raw_filename, display_name
+    stem = raw_filename[:-4] if raw_filename.lower().endswith(".glb") else raw_filename
+    base_display = display_name.strip() or stem
+    idx = 2
+    while True:
+        candidate = f"{stem}_{idx}.glb"
+        if candidate.lower() not in existing_lower:
+            new_display = f"{base_display}_{idx}" if base_display.lower() == stem.lower() else f"{base_display} ({idx})"
+            return candidate, new_display
+        idx += 1
+
+
+@router.get("/assets/check-hash")
+def avatar_check_glb_hash(
+    sha256: str = "",
+    filename: str = "",
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Check if a GLB with the given SHA256 already exists in cloud storage (instant dedup)."""
+    from sqlalchemy import text
+
+    _require_scene_rez_avatar(db, identity)
+    _ensure_asset_library_table(db)
+    clean_sha = (sha256 or "").strip().lower()
+    if len(clean_sha) != 64:
+        return {"exists": False}
+    row = db.execute(
+        text(
+            "SELECT id, name, filename, size_bytes FROM inrealm_asset_library "
+            "WHERE sha256 = :sha ORDER BY created_at ASC LIMIT 1"
+        ),
+        {"sha": clean_sha},
+    ).fetchone()
+    if row is not None and storage.exists(clean_sha):
+        fn = row[2] or (filename or "model.glb")
+        return {
+            "exists": True,
+            "id": row[0],
+            "name": row[1] or fn.rsplit(".", 1)[0],
+            "filename": fn,
+            "asset_path": f"assets/models/{fn}",
+            "sha256": clean_sha,
+            "size_bytes": int(row[3] or 0),
+        }
+    return {"exists": False}
+
+
 @router.post("/assets/upload-raw", status_code=status.HTTP_201_CREATED)
 async def avatar_upload_glb_asset_raw(
     request: Request,
@@ -1555,7 +1610,7 @@ async def avatar_upload_glb_asset_raw(
     identity: SLIdentity = Depends(require_sl_avatar),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Raw binary .glb upload for SL Viewer HTTP client (no multipart needed)."""
+    """Raw binary .glb upload for SL Viewer HTTP client (dedup by SHA256, auto-rename filename collisions)."""
     from sqlalchemy import text
 
     _require_scene_rez_avatar(db, identity)
@@ -1574,12 +1629,18 @@ async def avatar_upload_glb_asset_raw(
     owner_key = f"avatar:{identity.avatar_uuid}"
     now_iso = datetime.now(timezone.utc).isoformat()
     existing = db.execute(
-        text("SELECT id, filename FROM inrealm_asset_library WHERE owner_id = :o AND sha256 = :sha LIMIT 1"),
-        {"o": owner_key, "sha": digest},
+        text(
+            "SELECT id, name, filename FROM inrealm_asset_library "
+            "WHERE sha256 = :sha ORDER BY created_at ASC LIMIT 1"
+        ),
+        {"sha": digest},
     ).fetchone()
     if existing is not None:
         asset_id = existing[0]
+        display_name = existing[1] or display_name
+        raw_filename = existing[2] or raw_filename
     else:
+        raw_filename, display_name = _dedupe_asset_filename(db, raw_filename, display_name)
         db.execute(
             text(
                 "INSERT INTO inrealm_asset_library (id, owner_id, name, filename, sha256, size_bytes, media_type, created_at) "
@@ -1604,6 +1665,7 @@ async def avatar_upload_glb_asset_raw(
         "sha256": digest,
         "size_bytes": len(data),
         "media_type": "model/gltf-binary",
+        "deduplicated": existing is not None,
         "created_at": now_iso,
     }
 
