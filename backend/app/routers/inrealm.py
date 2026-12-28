@@ -1547,6 +1547,67 @@ def owner_delete_scene_user_asset(
     return {"ok": True, "id": asset_id}
 
 
+@router.post("/assets/upload-raw", status_code=status.HTTP_201_CREATED)
+async def avatar_upload_glb_asset_raw(
+    request: Request,
+    filename: str = "model.glb",
+    name: str = "",
+    identity: SLIdentity = Depends(require_sl_avatar),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Raw binary .glb upload for SL Viewer HTTP client (no multipart needed)."""
+    from sqlalchemy import text
+
+    _require_scene_rez_avatar(db, identity)
+    _ensure_asset_library_table(db)
+    raw_filename = (filename or "model.glb").strip().replace("\\", "/").rsplit("/", 1)[-1]
+    if not raw_filename.lower().endswith(".glb"):
+        raw_filename += ".glb"
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=422, detail="Empty GLB body")
+    digest = storage.sha256_bytes(data)
+    if not storage.exists(digest):
+        storage.put_bytes(data)
+    display_name = name.strip() or raw_filename.rsplit(".", 1)[0]
+    asset_id = new_opaque_id("uasset_")
+    owner_key = f"avatar:{identity.avatar_uuid}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    existing = db.execute(
+        text("SELECT id, filename FROM inrealm_asset_library WHERE owner_id = :o AND sha256 = :sha LIMIT 1"),
+        {"o": owner_key, "sha": digest},
+    ).fetchone()
+    if existing is not None:
+        asset_id = existing[0]
+    else:
+        db.execute(
+            text(
+                "INSERT INTO inrealm_asset_library (id, owner_id, name, filename, sha256, size_bytes, media_type, created_at) "
+                "VALUES (:id, :o, :n, :fn, :sha, :sz, 'model/gltf-binary', :ts)"
+            ),
+            {
+                "id": asset_id,
+                "o": owner_key,
+                "n": display_name,
+                "fn": raw_filename,
+                "sha": digest,
+                "sz": len(data),
+                "ts": now_iso,
+            },
+        )
+        db.commit()
+    return {
+        "id": asset_id,
+        "name": display_name,
+        "filename": raw_filename,
+        "asset_path": f"assets/models/{raw_filename}",
+        "sha256": digest,
+        "size_bytes": len(data),
+        "media_type": "model/gltf-binary",
+        "created_at": now_iso,
+    }
+
+
 @router.post("/assets/upload", status_code=status.HTTP_201_CREATED)
 async def avatar_upload_glb_asset(
     file: UploadFile = File(...),
@@ -2603,6 +2664,8 @@ class SavePrivateSceneRequest(BaseModel):
     audio_stream_url: str = Field(default="", max_length=1024)
     env_settings: dict[str, Any] = Field(default_factory=dict)
     visibility: str = Field(default="private", pattern="^(private|public)$")
+    ground_type: str = Field(default="ocean", max_length=64)
+    models: list[dict[str, Any]] = Field(default_factory=list)
 
 
 @router.post("/scenes/save-private", status_code=status.HTTP_201_CREATED)
@@ -2660,6 +2723,8 @@ def save_as_private_scene(
                 source_assets = db.query(RevisionAsset).filter(RevisionAsset.revision_id == src_rev.id).all()
 
     manifest["env_settings"] = body.env_settings
+    if body.ground_type and not manifest.get("ground_type"):
+        manifest["ground_type"] = body.ground_type
     if body.audio_stream_url:
         manifest["audio_stream_url"] = body.audio_stream_url
     manifest["placement"] = {
@@ -2668,6 +2733,35 @@ def save_as_private_scene(
         "anchor_z": body.anchor_z,
         "rotation_yaw_deg": body.rotation_yaw_deg,
     }
+
+    uploaded_assets_map: dict[str, dict[str, Any]] = {}
+    if body.models:
+        manifest_models: list[dict[str, Any]] = []
+        for idx, m in enumerate(body.models):
+            apath = str(m.get("asset") or m.get("asset_path") or "").strip()
+            if not apath:
+                continue
+            pos = m.get("position") or [0.0, 0.0, 0.0]
+            rot = m.get("rotation") or [0.0, 0.0, 0.0, 1.0]
+            scl = m.get("scale") or [1.0, 1.0, 1.0]
+            manifest_models.append({
+                "id": str(m.get("id") or f"glb_{idx + 1}"),
+                "name": str(m.get("name") or apath.rsplit("/", 1)[-1]),
+                "asset": apath,
+                "position": [float(pos[0]), float(pos[1]), float(pos[2])],
+                "rotation": [float(rot[0]), float(rot[1]), float(rot[2]), float(rot[3])],
+                "scale": [float(scl[0]), float(scl[1]), float(scl[2])],
+            })
+            sha = str(m.get("sha256") or "").strip()
+            sz = int(m.get("size_bytes") or 0)
+            if sha:
+                uploaded_assets_map[apath] = {
+                    "asset_path": apath,
+                    "sha256": sha,
+                    "size_bytes": sz,
+                    "media_type": "model/gltf-binary",
+                }
+        manifest["content"] = {"models": manifest_models}
 
     if existing_pub is not None:
         scene = existing_pub
@@ -2699,7 +2793,36 @@ def save_as_private_scene(
     db.add(rev)
     db.flush()
 
+    from ..models import Asset
+    registered_paths: set[str] = set()
+    for apath, info in uploaded_assets_map.items():
+        registered_paths.add(apath)
+        existing_a = (
+            db.query(Asset)
+            .filter(Asset.scene_id == scene.id, Asset.asset_path == apath)
+            .one_or_none()
+        )
+        if existing_a is None:
+            db.add(Asset(
+                scene_id=scene.id,
+                asset_path=apath,
+                sha256=info["sha256"],
+                size_bytes=info["size_bytes"],
+                media_type=info["media_type"],
+            ))
+        else:
+            existing_a.sha256 = info["sha256"]
+            existing_a.size_bytes = info["size_bytes"]
+        db.add(RevisionAsset(
+            revision_id=rev.id,
+            asset_path=apath,
+            sha256=info["sha256"],
+            size_bytes=info["size_bytes"],
+            media_type=info["media_type"],
+        ))
     for asset in source_assets:
+        if asset.asset_path in registered_paths:
+            continue
         db.add(RevisionAsset(
             revision_id=rev.id,
             asset_path=asset.asset_path,
@@ -2880,10 +3003,15 @@ def owner_list_asset_library(
     from sqlalchemy import text
 
     _ensure_asset_library_table(db)
-    rows = db.execute(
-        text("SELECT id, name, filename, sha256, size_bytes, media_type, created_at FROM inrealm_asset_library WHERE owner_id IN (:o, 'owner_builtin') ORDER BY created_at DESC"),
-        {"o": owner_id},
-    ).fetchall()
+    if owner_id == "local-owner":
+        rows = db.execute(
+            text("SELECT id, name, filename, sha256, size_bytes, media_type, created_at FROM inrealm_asset_library ORDER BY created_at DESC")
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text("SELECT id, name, filename, sha256, size_bytes, media_type, created_at FROM inrealm_asset_library WHERE owner_id IN (:o, 'owner_builtin') ORDER BY created_at DESC"),
+            {"o": owner_id},
+        ).fetchall()
     return {
         "assets": [
             {
