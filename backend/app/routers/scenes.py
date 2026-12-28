@@ -83,17 +83,22 @@ def create_scene(
     return _scene_out(scene)
 
 
+def _get_owned_scene(db: Session, scene_id: str, owner_id: str) -> Scene | None:
+    q = db.query(Scene).filter(Scene.id == scene_id)
+    if owner_id != "local-owner":
+        q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin"]))
+    return q.one_or_none()
+
+
 @router.get("", response_model=list[SceneOut])
 def list_scenes(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> list[SceneOut]:
-    rows = (
-        db.query(Scene)
-        .filter(Scene.owner_id.in_([owner_id, "owner_builtin"]))
-        .order_by(Scene.updated_at.desc())
-        .all()
-    )
+    q = db.query(Scene)
+    if owner_id != "local-owner":
+        q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin"]))
+    rows = q.order_by(Scene.updated_at.desc()).all()
     scene_ids = [s.id for s in rows]
     rev_info: dict[tuple[str, int], tuple[str, int]] = {}
     if scene_ids:
@@ -122,7 +127,7 @@ def get_scene(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> SceneOut:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
     return _scene_out(scene)
@@ -135,7 +140,7 @@ def update_scene(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> SceneOut:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
     if body.title is not None:
@@ -158,7 +163,7 @@ def list_scene_avatar_grants(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> dict:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     rows = (
@@ -180,7 +185,7 @@ def grant_scene_avatar(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> dict:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     try:
@@ -215,7 +220,7 @@ def revoke_scene_avatar(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> dict:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     try:
@@ -323,7 +328,7 @@ def list_scene_assets(
     db: Session = Depends(get_db),
 ) -> SceneAssetInventoryOut:
     """List uploaded assets and immutable revision references for one owned Scene."""
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
 
@@ -467,7 +472,7 @@ def audit_scene_asset_integrity(
     db: Session = Depends(get_db),
 ) -> AssetIntegrityAuditOut:
     """Read-only, bounded verification of this owner's Scene-referenced blobs."""
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
 
@@ -552,7 +557,7 @@ async def repair_referenced_asset(
     file: UploadFile = File(...),
 ) -> AssetRepairOut:
     """Restore a missing/corrupt content-addressed object from an exact immutable revision reference."""
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     _validate_asset_path(asset_path)
@@ -618,7 +623,7 @@ async def upload_asset(
     db: Session = Depends(get_db),
     file: UploadFile = File(...),
 ) -> dict:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
     _validate_asset_path(asset_path)
@@ -708,7 +713,7 @@ def create_revision(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> RevisionOut:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
 
@@ -826,7 +831,7 @@ def list_revisions(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> list[RevisionOut]:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     rows = (
@@ -857,7 +862,7 @@ def restore_revision(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> RevisionOut:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     source = (
@@ -1002,7 +1007,7 @@ def compare_revisions(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> RevisionCompareOut:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
     if from_revision < 1 or to_revision < 1 or from_revision == to_revision:
@@ -1068,7 +1073,7 @@ def get_revision(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> RevisionOut:
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
     rev = (
@@ -1095,7 +1100,7 @@ def delete_scene(
     from fastapi import Response
     from ..models import AssetGrant, PreviewTicket, RegionBinding, RezzerScenePreset, SceneDeployment
 
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
 
@@ -1122,7 +1127,7 @@ async def upload_glb_and_create_revision(
     file: UploadFile = File(...),
 ) -> RevisionOut:
     """Upload a self-contained GLB 2.0 scene source file and immediately create a new immutable Revision."""
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
 
@@ -1280,7 +1285,7 @@ async def upload_terrain_and_water_revision(
     weather_intensity: float = 0.0,
 ) -> RevisionOut:
     """Upload a heightmap (and optional RGB Sand/Grass/Rock splatmap) + water config to create a Scene Pack v2 Revision."""
-    scene = db.query(Scene).filter(Scene.id == scene_id, Scene.owner_id == owner_id).one_or_none()
+    scene = _get_owned_scene(db, scene_id, owner_id)
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
 

@@ -2802,18 +2802,7 @@ def seed_builtin_forest_assets_and_scene() -> None:
     db = SessionLocal()
     try:
         _ensure_asset_library_table(db)
-        existing_user_scene = (
-            db.query(Scene)
-            .filter(
-                Scene.id.notin_(["scene_forest_glade_treegen", "scene_alpine_valley"]),
-                Scene.owner_id != "owner_builtin",
-            )
-            .order_by(Scene.updated_at.desc())
-            .first()
-        )
-        if existing_user_scene is not None and existing_user_scene.owner_id:
-            owner_id = existing_user_scene.owner_id
-        elif os.getenv("INREALM_OWNER_API_KEY", "").strip():
+        if os.getenv("INREALM_OWNER_API_KEY", "").strip():
             owner_id = "local-owner"
         else:
             cred = db.query(OwnerCredential).filter(OwnerCredential.revoked.is_(False)).first()
@@ -2856,48 +2845,53 @@ def seed_builtin_forest_assets_and_scene() -> None:
                 "media_type": "model/gltf-binary",
             })
 
-        # 2. Ensure the Forest Glade (TreeGen) Public Scene exists and is published
+        # 2. Ensure the Forest Glade (TreeGen) Public Scene exists and has no legacy trees
         scene_id = "scene_forest_glade_treegen"
         scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
         if scene is not None and scene.owner_id != owner_id:
             scene.owner_id = owner_id
-        if scene is None:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(manifest.get("scene"), dict):
-                manifest["scene"]["id"] = scene_id
-            scene = Scene(
-                id=scene_id,
-                owner_id=owner_id,
-                title="Forest Glade (TreeGen)",
-                description="Pure forest_glade terrain combined with TreeGen GLB trees and grass.",
-                visibility="public",
-                status="published",
-                current_revision=1,
+        forest_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(forest_manifest.get("scene"), dict):
+            forest_manifest["scene"]["id"] = scene_id
+        forest_needs_upgrade = scene is None
+        if scene is not None:
+            cur_frev = (
+                db.query(SceneRevision)
+                .filter(
+                    SceneRevision.scene_id == scene.id,
+                    SceneRevision.revision_number == scene.current_revision,
+                )
+                .one_or_none()
             )
-            db.add(scene)
-            db.flush()
+            if cur_frev is None or "treegen_" in (cur_frev.manifest_json or ""):
+                forest_needs_upgrade = True
+        if forest_needs_upgrade:
+            if scene is None:
+                scene = Scene(
+                    id=scene_id,
+                    owner_id=owner_id,
+                    title="Forest Glade (TreeGen)",
+                    description="Pure forest_glade terrain (treeless base).",
+                    visibility="public",
+                    status="published",
+                    current_revision=1,
+                )
+                db.add(scene)
+                db.flush()
+                next_frev_num = 1
+            else:
+                next_frev_num = (scene.current_revision or 0) + 1
+                scene.current_revision = next_frev_num
+                scene.status = "published"
+                scene.visibility = "public"
+                db.flush()
             rev = SceneRevision(
                 scene_id=scene.id,
-                revision_number=1,
-                manifest_json=json.dumps(manifest, ensure_ascii=False),
+                revision_number=next_frev_num,
+                manifest_json=json.dumps(forest_manifest, ensure_ascii=False),
             )
             db.add(rev)
             db.flush()
-            for a in glb_meta:
-                db.add(Asset(
-                    scene_id=scene.id,
-                    asset_path=a["path"],
-                    sha256=a["sha256"],
-                    size_bytes=a["size_bytes"],
-                    media_type=a["media_type"],
-                ))
-                db.add(RevisionAsset(
-                    revision_id=rev.id,
-                    asset_path=a["path"],
-                    sha256=a["sha256"],
-                    size_bytes=a["size_bytes"],
-                    media_type=a["media_type"],
-                ))
 
         # 3. Ensure the Snow Mountain River Valley (雪山河谷) Public Scene uses the final GLB terrain + TreeGen pack
         alpine_dir = Path(__file__).resolve().parent.parent / "builtin_assets" / "alpine_valley_scene"
@@ -2927,7 +2921,7 @@ def seed_builtin_forest_assets_and_scene() -> None:
                         "ts": now_iso,
                     },
                 )
-            alpine_assets = list(glb_meta) + [{
+            alpine_assets = [{
                 "path": "assets/models/alpine_terrain.glb",
                 "sha256": terrain_sha,
                 "size_bytes": len(terrain_raw),
@@ -2948,7 +2942,8 @@ def seed_builtin_forest_assets_and_scene() -> None:
                     )
                     .one_or_none()
                 )
-                if cur_rev is None or "alpine_terrain.glb" not in (cur_rev.manifest_json or ""):
+                cur_m = (cur_rev.manifest_json or "") if cur_rev is not None else ""
+                if cur_rev is None or "alpine_terrain.glb" not in cur_m or "treegen_" in cur_m:
                     needs_upgrade = True
             if needs_upgrade:
                 if alpine_scene is None:
