@@ -237,6 +237,16 @@ class RegionSceneLayerOut(BaseModel):
     revision_number: int
     parcel_id: str
     anchor_position: list[float]
+    placement_mode: str = "parcel_center"
+    offset: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    rotation_yaw_deg: float = 0.0
+    elevation_mode: str = "parcel_ground"
+    fixed_altitude_m: float | None = None
+    owner_avatar_uuid: str = ""
+    ground_type: str = "ocean"
+    ocean_enabled: bool = True
+    env_settings: dict[str, Any] = Field(default_factory=dict)
+    audio_stream_url: str = ""
     hide_outside_parcel: bool
     manifest: dict[str, Any]
     assets: list[AssetGrantOut]
