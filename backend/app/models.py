@@ -360,6 +360,7 @@ class InRealmSceneAllowedAvatar(Base):
 
     avatar_name: Mapped[str] = mapped_column(String(128), primary_key=True)
     label: Mapped[str] = mapped_column(String(128), default="")
+    role: Mapped[str] = mapped_column(String(32), default="user")  # "user" | "creator"
     price_linden_per_week_scene: Mapped[int] = mapped_column(Integer, default=65)
     max_concurrent_scenes: Mapped[int] = mapped_column(Integer, default=1)
     paid_balance_linden: Mapped[int] = mapped_column(Integer, default=0)

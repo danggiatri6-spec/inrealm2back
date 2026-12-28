@@ -1156,10 +1156,43 @@ def _require_scene_rez_avatar(db: Session, identity: SLIdentity) -> None:
 class SceneAllowedAvatarCreate(BaseModel):
     avatar_name: str = Field(min_length=1, max_length=128)
     label: str = Field(default="", max_length=128)
+    role: str = Field(default="user", pattern="^(user|creator)$")
     price_linden_per_week_scene: int = Field(default=65, ge=0, le=1000000)
     max_concurrent_scenes: int = Field(default=1, ge=1, le=1000)
     paid_balance_linden: int = Field(default=0, ge=-1000000, le=10000000)
     auto_bill_enabled: bool = True
+
+
+class SceneUserRoleRequest(BaseModel):
+    role: str = Field(pattern="^(user|creator)$")
+
+
+def _ensure_scene_user_role_column(db: Session) -> None:
+    """Safely add role column to inrealm_scene_allowed_avatars if missing (SQLite & PostgreSQL)."""
+    from sqlalchemy import text
+    dialect = db.bind.dialect.name if db.bind is not None else ""
+    try:
+        if dialect == "postgresql":
+            db.execute(text("ALTER TABLE inrealm_scene_allowed_avatars ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'user'"))
+            db.commit()
+        else:
+            cols = {row[1] for row in db.execute(text("PRAGMA table_info(inrealm_scene_allowed_avatars)")).fetchall()}
+            if "role" not in cols:
+                db.execute(text("ALTER TABLE inrealm_scene_allowed_avatars ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'user'"))
+                db.commit()
+    except Exception:
+        db.rollback()
+
+
+def _avatar_role(db: Session, identity: SLIdentity) -> str:
+    _ensure_scene_user_role_column(db)
+    norm = _normalize_avatar_name(identity.username or "")
+    if not norm:
+        return "user"
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is not None and (getattr(row, "role", "user") or "user").strip().lower() == "creator":
+        return "creator"
+    return "user"
 
 
 class SceneUserTopupRequest(BaseModel):
@@ -1183,9 +1216,14 @@ def _scene_user_to_dict(
         status_label = "active"
     bindings = active_bindings or []
     bound_parcel_count = len({((b["region_name"] or "").lower(), (b["parcel_id"] or "").lower()) for b in bindings})
+    role = (getattr(r, "role", "user") or "user").strip().lower()
+    if role not in ("user", "creator"):
+        role = "user"
     return {
         "avatar_name": r.avatar_name,
         "label": r.label or "",
+        "role": role,
+        "is_creator": role == "creator",
         "source": "database",
         "price_linden_per_week_scene": price,
         "max_concurrent_scenes": scenes,
@@ -1227,6 +1265,7 @@ def owner_list_scene_users(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """List database-managed and env-configured SL avatars authorized to use/rez scenes."""
+    _ensure_scene_user_role_column(db)
     rows = (
         db.query(InRealmSceneAllowedAvatar)
         .order_by(InRealmSceneAllowedAvatar.avatar_name.asc())
@@ -1309,6 +1348,7 @@ def owner_add_scene_user(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Add or update an SL avatar name and its L$/week billing settings in the database."""
+    _ensure_scene_user_role_column(db)
     norm = _normalize_avatar_name(body.avatar_name)
     if not norm:
         raise HTTPException(status_code=422, detail="Avatar name cannot be empty")
@@ -1317,6 +1357,7 @@ def owner_add_scene_user(
         row = InRealmSceneAllowedAvatar(
             avatar_name=norm,
             label=(body.label or "").strip(),
+            role=body.role,
             price_linden_per_week_scene=body.price_linden_per_week_scene,
             max_concurrent_scenes=body.max_concurrent_scenes,
             paid_balance_linden=body.paid_balance_linden,
@@ -1325,10 +1366,30 @@ def owner_add_scene_user(
         db.add(row)
     else:
         row.label = (body.label or "").strip()
+        row.role = body.role
         row.price_linden_per_week_scene = body.price_linden_per_week_scene
         row.max_concurrent_scenes = body.max_concurrent_scenes
         row.paid_balance_linden = body.paid_balance_linden
         row.auto_bill_enabled = body.auto_bill_enabled
+    db.commit()
+    db.refresh(row)
+    return _scene_user_to_dict(row)
+
+
+@router.post("/owner/scene-users/{avatar_name}/role")
+def owner_set_scene_user_role(
+    avatar_name: str,
+    body: SceneUserRoleRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Promote or demote a scene user between 'user' and 'creator'."""
+    _ensure_scene_user_role_column(db)
+    norm = _normalize_avatar_name(avatar_name)
+    row = db.query(InRealmSceneAllowedAvatar).filter(InRealmSceneAllowedAvatar.avatar_name == norm).one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scene user not found")
+    row.role = body.role
     db.commit()
     db.refresh(row)
     return _scene_user_to_dict(row)
@@ -1470,9 +1531,12 @@ def list_rezzable_scenes(
                 "current_revision": s.current_revision,
                 "active_binding": _binding_summary(active) if active else None,
             })
+    role = _avatar_role(db, identity)
     return {
         "avatar_uuid": identity.avatar_uuid,
         "avatar_name": identity.username,
+        "role": role,
+        "is_creator": role == "creator",
         "authorized": authorized,
         "paid": paid,
         "trial": trial,
@@ -2314,6 +2378,7 @@ class SavePrivateSceneRequest(BaseModel):
     rotation_yaw_deg: float = 0.0
     audio_stream_url: str = Field(default="", max_length=1024)
     env_settings: dict[str, Any] = Field(default_factory=dict)
+    visibility: str = Field(default="private", pattern="^(private|public)$")
 
 
 @router.post("/scenes/save-private", status_code=status.HTTP_201_CREATED)
@@ -2327,6 +2392,15 @@ def save_as_private_scene(
     from ..security import new_opaque_id
 
     _require_scene_rez_avatar(db, identity)
+    target_visibility = (body.visibility or "private").strip().lower()
+    if target_visibility == "public":
+        if _avatar_role(db, identity) != "creator":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Creator accounts can save as a Public Scene; regular users can save as Private Scene",
+            )
+    else:
+        target_visibility = "private"
     new_scene_id = new_opaque_id("scene_")
     owner_key = f"avatar:{identity.avatar_uuid}"
 
@@ -2366,8 +2440,8 @@ def save_as_private_scene(
         id=new_scene_id,
         owner_id=owner_key,
         title=body.title.strip(),
-        description=f"Private scene saved by {identity.username}",
-        visibility="private",
+        description=f"{'Public' if target_visibility == 'public' else 'Private'} scene saved by {identity.username}",
+        visibility=target_visibility,
         status="published",
         current_revision=1,
     )
@@ -2802,6 +2876,7 @@ def seed_builtin_forest_assets_and_scene() -> None:
     db = SessionLocal()
     try:
         _ensure_asset_library_table(db)
+        _ensure_scene_user_role_column(db)
         if os.getenv("INREALM_OWNER_API_KEY", "").strip():
             owner_id = "local-owner"
         else:
