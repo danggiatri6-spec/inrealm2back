@@ -318,7 +318,8 @@ async def on_startup() -> None:
         from .routers.inrealm import seed_builtin_forest_assets_and_scene
         seed_builtin_forest_assets_and_scene()
     except Exception:
-        pass
+        import logging
+        logging.getLogger(__name__).exception("seed_builtin_forest_assets_and_scene failed")
     from .services.stream_signaling import start_signaling_hub
     from .services.stream_lifecycle import run_stream_expiry_sweeper
     await start_signaling_hub()

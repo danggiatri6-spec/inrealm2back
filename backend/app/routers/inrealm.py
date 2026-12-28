@@ -2802,8 +2802,22 @@ def seed_builtin_forest_assets_and_scene() -> None:
     db = SessionLocal()
     try:
         _ensure_asset_library_table(db)
-        cred = db.query(OwnerCredential).filter(OwnerCredential.revoked.is_(False)).first()
-        owner_id = cred.owner_id if cred is not None else "owner_builtin"
+        existing_user_scene = (
+            db.query(Scene)
+            .filter(
+                Scene.id.notin_(["scene_forest_glade_treegen", "scene_alpine_valley"]),
+                Scene.owner_id != "owner_builtin",
+            )
+            .order_by(Scene.updated_at.desc())
+            .first()
+        )
+        if existing_user_scene is not None and existing_user_scene.owner_id:
+            owner_id = existing_user_scene.owner_id
+        elif os.getenv("INREALM_OWNER_API_KEY", "").strip():
+            owner_id = "local-owner"
+        else:
+            cred = db.query(OwnerCredential).filter(OwnerCredential.revoked.is_(False)).first()
+            owner_id = cred.owner_id if cred is not None else "local-owner"
 
         # 1. Ensure all builtin TreeGen GLB files exist in object storage and asset library
         glb_meta: list[dict[str, Any]] = []
@@ -2845,6 +2859,8 @@ def seed_builtin_forest_assets_and_scene() -> None:
         # 2. Ensure the Forest Glade (TreeGen) Public Scene exists and is published
         scene_id = "scene_forest_glade_treegen"
         scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+        if scene is not None and scene.owner_id != owner_id:
+            scene.owner_id = owner_id
         if scene is None:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             if isinstance(manifest.get("scene"), dict):
@@ -2889,8 +2905,28 @@ def seed_builtin_forest_assets_and_scene() -> None:
         alpine_terrain_glb = alpine_dir / "assets" / "models" / "alpine_terrain.glb"
         if alpine_manifest_path.exists() and alpine_terrain_glb.exists():
             terrain_raw = alpine_terrain_glb.read_bytes()
-            terrain_sha = hashlib.sha256(terrain_raw).hexdigest()
-            put_bytes(terrain_sha, terrain_raw)
+            terrain_sha = storage.sha256_bytes(terrain_raw)
+            if not storage.exists(terrain_sha):
+                storage.put_bytes(terrain_raw)
+            existing_terrain_lib = db.execute(
+                text("SELECT id FROM inrealm_asset_library WHERE id = :id"),
+                {"id": "lib_builtin_alpine_terrain"},
+            ).fetchone()
+            if existing_terrain_lib is None:
+                db.execute(
+                    text("""
+                        INSERT INTO inrealm_asset_library (id, owner_id, name, filename, sha256, size_bytes, media_type, created_at)
+                        VALUES (:id, 'owner_builtin', :n, :fn, :sha, :sz, 'model/gltf-binary', :ts)
+                    """),
+                    {
+                        "id": "lib_builtin_alpine_terrain",
+                        "n": "alpine_terrain",
+                        "fn": "alpine_terrain.glb",
+                        "sha": terrain_sha,
+                        "sz": len(terrain_raw),
+                        "ts": now_iso,
+                    },
+                )
             alpine_assets = list(glb_meta) + [{
                 "path": "assets/models/alpine_terrain.glb",
                 "sha256": terrain_sha,
@@ -2899,6 +2935,8 @@ def seed_builtin_forest_assets_and_scene() -> None:
             }]
             alpine_id = "scene_alpine_valley"
             alpine_scene = db.query(Scene).filter(Scene.id == alpine_id).one_or_none()
+            if alpine_scene is not None and alpine_scene.owner_id != owner_id:
+                alpine_scene.owner_id = owner_id
             alpine_manifest = json.loads(alpine_manifest_path.read_text(encoding="utf-8"))
             needs_upgrade = alpine_scene is None
             if alpine_scene is not None:

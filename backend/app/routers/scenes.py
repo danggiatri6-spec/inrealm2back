@@ -88,7 +88,12 @@ def list_scenes(
     owner_id: Annotated[str, Depends(require_owner)],
     db: Session = Depends(get_db),
 ) -> list[SceneOut]:
-    rows = db.query(Scene).filter(Scene.owner_id == owner_id).order_by(Scene.updated_at.desc()).all()
+    rows = (
+        db.query(Scene)
+        .filter(Scene.owner_id.in_([owner_id, "owner_builtin"]))
+        .order_by(Scene.updated_at.desc())
+        .all()
+    )
     scene_ids = [s.id for s in rows]
     rev_info: dict[tuple[str, int], tuple[str, int]] = {}
     if scene_ids:
