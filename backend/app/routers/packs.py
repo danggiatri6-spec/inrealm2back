@@ -223,6 +223,7 @@ async def import_scene_pack(
                     stored_digest = storage.put_bytes(data)
                     if stored_digest != digest:
                         raise RuntimeError("Storage digest mismatch during pack import")
+                    storage.put_scene_bytes(new_scene_id, rel_path, data)
 
                 rev = SceneRevision(
                     scene_id=new_scene_id,
@@ -527,6 +528,7 @@ async def import_viewer_scene_bundle(
                 stored_digest = storage.put_bytes(data)
                 if stored_digest != digest:
                     raise RuntimeError("Storage digest mismatch during bundle import")
+                storage.put_scene_bytes(new_scene_id, rel_path, data)
 
             rev = SceneRevision(
                 scene_id=new_scene_id,

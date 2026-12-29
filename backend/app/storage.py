@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -150,3 +151,89 @@ def exists(sha256: str) -> bool:
             raise
 
     return storage_path(sha256).is_file()
+
+
+def _safe_scene_relpath(rel_path: str) -> str:
+    norm = (rel_path or "").replace("\\", "/").strip("/")
+    parts = [p for p in norm.split("/") if p and p not in (".", "..")]
+    return "/".join(parts) if parts else "asset.bin"
+
+
+def scene_storage_dir(scene_id: str) -> Path:
+    safe_sid = re.sub(r"[^A-Za-z0-9_.-]", "_", (scene_id or "").strip())
+    if not safe_sid:
+        raise ValueError("Invalid scene_id")
+    return STORAGE_DIR / "scenes" / safe_sid
+
+
+def scene_storage_key(scene_id: str, rel_path: str) -> str:
+    safe_sid = re.sub(r"[^A-Za-z0-9_.-]", "_", (scene_id or "").strip())
+    safe_rel = _safe_scene_relpath(rel_path)
+    suffix = f"scenes/{safe_sid}/{safe_rel}"
+    return f"{S3_PREFIX}/{suffix}" if S3_PREFIX else suffix
+
+
+def put_scene_bytes(scene_id: str, rel_path: str, data: bytes) -> str:
+    """Store a scene-scoped copy of an asset (e.g. GLB) under scenes/{scene_id}/{rel_path}."""
+    if len(data) > MAX_ASSET_BYTES:
+        raise ValueError(f"Asset exceeds {MAX_ASSET_BYTES} byte limit")
+    digest = sha256_bytes(data)
+    if STORAGE_BACKEND == "s3":
+        _get_s3_client().put_object(
+            Bucket=S3_BUCKET,
+            Key=scene_storage_key(scene_id, rel_path),
+            Body=data,
+            Metadata={"sha256": digest, "scene_id": scene_id},
+        )
+        return digest
+
+    dest = scene_storage_dir(scene_id) / _safe_scene_relpath(rel_path)
+    _put_local_bytes(dest, data)
+    return digest
+
+
+def delete_scene_storage(scene_id: str) -> int:
+    """Delete all scene-scoped files stored under scenes/{scene_id}/."""
+    safe_sid = re.sub(r"[^A-Za-z0-9_.-]", "_", (scene_id or "").strip())
+    if not safe_sid:
+        return 0
+    if STORAGE_BACKEND == "s3":
+        client = _get_s3_client()
+        prefix = f"{S3_PREFIX}/scenes/{safe_sid}/" if S3_PREFIX else f"scenes/{safe_sid}/"
+        deleted = 0
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=prefix):
+            objs = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+            if objs:
+                client.delete_objects(Bucket=S3_BUCKET, Delete={"Objects": objs})
+                deleted += len(objs)
+        return deleted
+
+    root = scene_storage_dir(safe_sid)
+    if not root.exists():
+        return 0
+    count = sum(1 for p in root.rglob("*") if p.is_file())
+    shutil.rmtree(root, ignore_errors=True)
+    return count
+
+
+def delete_blob(sha256: str) -> bool:
+    """Delete an unreferenced content-addressed blob from local storage or S3."""
+    _validate_digest(sha256)
+    if STORAGE_BACKEND == "s3":
+        from botocore.exceptions import ClientError
+
+        try:
+            _get_s3_client().delete_object(Bucket=S3_BUCKET, Key=storage_key(sha256))
+            return True
+        except ClientError:
+            return False
+
+    path = storage_path(sha256)
+    if not path.is_file():
+        return False
+    try:
+        path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False

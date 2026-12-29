@@ -3041,7 +3041,16 @@ def _delete_private_scene_impl(scene_id: str, identity: SLIdentity, db: Session)
         disabled_bindings += 1
 
     if remaining_grants == 0:
-        scene.status = "archived"
+        _hard_delete_scene(db, scene.id)
+        db.commit()
+        return {
+            "ok": True,
+            "scene_id": scene.id,
+            "title": scene.title,
+            "status": "deleted",
+            "disabled_bindings": disabled_bindings,
+            "remaining_grants": 0,
+        }
 
     db.commit()
     return {
@@ -3585,9 +3594,49 @@ def _ensure_bot_and_deletion_tables(db: Session) -> None:
     db.commit()
 
 
+def _cleanup_unreferenced_blobs_for_scene(db: Session, scene_id: str, candidate_digests: set[str]) -> None:
+    from sqlalchemy import text
+    from .. import storage
+    from ..models import Asset
+
+    try:
+        storage.delete_scene_storage(scene_id)
+    except Exception:
+        pass
+
+    for sha in candidate_digests:
+        try:
+            if db.query(Asset.id).filter(Asset.sha256 == sha).first() is not None:
+                continue
+            if db.query(RevisionAsset.id).filter(RevisionAsset.sha256 == sha).first() is not None:
+                continue
+            in_lib = False
+            try:
+                row = db.execute(
+                    text("SELECT 1 FROM inrealm_asset_library WHERE sha256 = :sha LIMIT 1"),
+                    {"sha": sha},
+                ).fetchone()
+                in_lib = row is not None
+            except Exception:
+                in_lib = False
+            if not in_lib:
+                storage.delete_blob(sha)
+        except Exception:
+            pass
+
+
 def _hard_delete_scene(db: Session, scene_id: str) -> None:
     from sqlalchemy import text
     from ..models import Asset, AssetGrant, PreviewTicket, RezzerScenePreset, SceneDeployment
+
+    rev_ids = [r[0] for r in db.query(SceneRevision.id).filter(SceneRevision.scene_id == scene_id).all()]
+    candidate_digests: set[str] = {
+        row[0] for row in db.query(Asset.sha256).filter(Asset.scene_id == scene_id).all() if row[0]
+    }
+    if rev_ids:
+        candidate_digests.update(
+            row[0] for row in db.query(RevisionAsset.sha256).filter(RevisionAsset.revision_id.in_(rev_ids)).all() if row[0]
+        )
 
     db.query(RezzerScenePreset).filter(RezzerScenePreset.inrealm_scene_id == scene_id).delete(synchronize_session=False)
     db.query(RegionBinding).filter(RegionBinding.scene_id == scene_id).delete(synchronize_session=False)
@@ -3595,7 +3644,6 @@ def _hard_delete_scene(db: Session, scene_id: str) -> None:
     db.query(SceneAvatarGrant).filter(SceneAvatarGrant.scene_id == scene_id).delete(synchronize_session=False)
     db.query(PreviewTicket).filter(PreviewTicket.scene_id == scene_id).delete(synchronize_session=False)
     db.query(AssetGrant).filter(AssetGrant.scene_id == scene_id).delete(synchronize_session=False)
-    rev_ids = [r[0] for r in db.query(SceneRevision.id).filter(SceneRevision.scene_id == scene_id).all()]
     if rev_ids:
         db.query(RevisionAsset).filter(RevisionAsset.revision_id.in_(rev_ids)).delete(synchronize_session=False)
     db.query(SceneRevision).filter(SceneRevision.scene_id == scene_id).delete(synchronize_session=False)
@@ -3607,6 +3655,8 @@ def _hard_delete_scene(db: Session, scene_id: str) -> None:
     scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
     if scene is not None:
         db.delete(scene)
+    db.flush()
+    _cleanup_unreferenced_blobs_for_scene(db, scene_id, candidate_digests)
 
 
 def _process_due_scene_deletions(db: Session) -> list[str]:

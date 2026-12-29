@@ -1154,19 +1154,38 @@ def delete_scene(
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
 
+    rev_ids = [r[0] for r in db.query(SceneRevision.id).filter(SceneRevision.scene_id == scene_id).all()]
+    candidate_digests: set[str] = {
+        row[0] for row in db.query(Asset.sha256).filter(Asset.scene_id == scene_id).all() if row[0]
+    }
+    if rev_ids:
+        candidate_digests.update(
+            row[0] for row in db.query(RevisionAsset.sha256).filter(RevisionAsset.revision_id.in_(rev_ids)).all() if row[0]
+        )
+
     db.query(RezzerScenePreset).filter(RezzerScenePreset.inrealm_scene_id == scene_id).delete(synchronize_session=False)
     db.query(RegionBinding).filter(RegionBinding.scene_id == scene_id).delete(synchronize_session=False)
     db.query(SceneDeployment).filter(SceneDeployment.scene_id == scene_id).delete(synchronize_session=False)
     db.query(SceneAvatarGrant).filter(SceneAvatarGrant.scene_id == scene_id).delete(synchronize_session=False)
     db.query(PreviewTicket).filter(PreviewTicket.scene_id == scene_id).delete(synchronize_session=False)
     db.query(AssetGrant).filter(AssetGrant.scene_id == scene_id).delete(synchronize_session=False)
-    rev_ids = [r[0] for r in db.query(SceneRevision.id).filter(SceneRevision.scene_id == scene_id).all()]
     if rev_ids:
         db.query(RevisionAsset).filter(RevisionAsset.revision_id.in_(rev_ids)).delete(synchronize_session=False)
     db.query(SceneRevision).filter(SceneRevision.scene_id == scene_id).delete(synchronize_session=False)
     db.query(Asset).filter(Asset.scene_id == scene_id).delete(synchronize_session=False)
     db.delete(scene)
     db.commit()
+
+    # Delete this scene's dedicated GLB/asset folder and any unreferenced blobs
+    try:
+        storage.delete_scene_storage(scene_id)
+        for sha in candidate_digests:
+            still_asset = db.query(Asset.id).filter(Asset.sha256 == sha).first() is not None
+            still_rev = db.query(RevisionAsset.id).filter(RevisionAsset.sha256 == sha).first() is not None
+            if not still_asset and not still_rev:
+                storage.delete_blob(sha)
+    except Exception:
+        pass
     return Response(status_code=204)
 
 @router.post("/{scene_id}/glb", response_model=RevisionOut, status_code=201)
