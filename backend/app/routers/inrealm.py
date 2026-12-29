@@ -1871,6 +1871,8 @@ def list_rezzable_scenes(
                     "ocean": bool(raw_caps.get("ocean", gt == "ocean")),
                     "river_lake": bool(raw_caps.get("river_lake", False)),
                     "season": bool(raw_caps.get("season", False)),
+                    "wind": bool(raw_caps.get("wind", False)),
+                    "foliage_scale": bool(raw_caps.get("foliage_scale", False)),
                 }
                 if raw_caps is not None
                 else {
@@ -1878,6 +1880,8 @@ def list_rezzable_scenes(
                     "ocean": bool(manifest.get("ocean_enabled", gt != "land_only")),
                     "river_lake": bool(manifest.get("water")),
                     "season": False,
+                    "wind": False,
+                    "foliage_scale": False,
                 }
             )
             items.append({
@@ -3296,6 +3300,8 @@ def owner_compose_scene(
         "ocean": gt == "ocean",
         "river_lake": gt in ("stream_valley", "alpine_valley"),
         "season": False,
+        "wind": False,
+        "foliage_scale": False,
     }
     manifest = {
         "format": "inrealm-scene-pack",
@@ -3632,6 +3638,10 @@ class UpdateSceneCapabilitiesRequest(BaseModel):
     ocean: bool = False
     river_lake: bool = False
     season: bool = False
+    wind: bool = False
+    foliage_scale: bool = False
+    env_foliage_scale: float | None = Field(default=None, ge=0.4, le=2.5)
+    env_glb_wind: float | None = Field(default=None, ge=0.0, le=3.0)
 
 
 @router.patch("/owner/scenes/{scene_id}/capabilities")
@@ -3658,6 +3668,8 @@ def owner_update_scene_capabilities(
         "ocean": bool(body.ocean),
         "river_lake": bool(body.river_lake),
         "season": bool(body.season),
+        "wind": bool(body.wind),
+        "foliage_scale": bool(body.foliage_scale),
     }
     if rev is None:
         manifest = {
@@ -3683,6 +3695,13 @@ def owner_update_scene_capabilities(
             manifest = {}
         manifest["capabilities"] = caps
         manifest["ocean_enabled"] = caps["ocean"]
+        if body.env_foliage_scale is not None or body.env_glb_wind is not None:
+            es = manifest.get("env_settings") if isinstance(manifest.get("env_settings"), dict) else {}
+            if body.env_foliage_scale is not None:
+                es["foliage_scale"] = round(float(body.env_foliage_scale), 3)
+            if body.env_glb_wind is not None:
+                es["glb_wind"] = round(float(body.env_glb_wind), 3)
+            manifest["env_settings"] = es
         if not caps["ocean"] and manifest.get("ground_type") == "ocean":
             manifest["ground_type"] = "land_only"
         elif caps["ocean"] and manifest.get("ground_type") == "land_only":
@@ -3935,9 +3954,11 @@ def _build_public_scene_payload(db: Session, s: Scene, base_url: str) -> dict[st
             "ocean": bool(raw_caps.get("ocean", gt == "ocean")),
             "river_lake": bool(raw_caps.get("river_lake", False)),
             "season": bool(raw_caps.get("season", False)),
+            "wind": bool(raw_caps.get("wind", False)),
+            "foliage_scale": bool(raw_caps.get("foliage_scale", False)),
         }
         if raw_caps is not None
-        else {"sky": True, "ocean": bool(manifest.get("ocean_enabled", gt != "land_only")), "river_lake": False, "season": False}
+        else {"sky": True, "ocean": bool(manifest.get("ocean_enabled", gt != "land_only")), "river_lake": False, "season": False, "wind": False, "foliage_scale": False}
     )
     assets_out: list[dict[str, Any]] = []
     if rev is not None:

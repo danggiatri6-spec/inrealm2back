@@ -461,6 +461,8 @@ async def import_viewer_scene_bundle(
                     "ocean": bool(caps.get("ocean", False)),
                     "river_lake": bool(caps.get("river_lake", True)),
                     "season": bool(caps.get("season", True)),
+                    "wind": bool(caps.get("wind", True)),
+                    "foliage_scale": bool(caps.get("foliage_scale", True)),
                 }
         except Exception:
             pass
@@ -470,6 +472,8 @@ async def import_viewer_scene_bundle(
             "ocean": False,
             "river_lake": bool(imported_manifest.get("water")),
             "season": True,
+            "wind": True,
+            "foliage_scale": True,
         }
 
     model_count = 0
