@@ -4147,15 +4147,37 @@ async def owner_replace_scene_zip(
             new_manifest["linked_imago_scene_id"] = prev_manifest["linked_imago_scene_id"]
         new_manifest.pop("source_viewer_scene_id", None)
 
-    # Always preserve saved scene anchor / root_point / yaw so in-place ZIP replacement
-    # stays aligned at the exact same world position & orientation as the previous scene.
-    for pos_key in ("root_point", "anchor", "anchor_position", "world_yaw_deg", "world_yaw_rad"):
-        if pos_key in prev_manifest:
+    # Always preserve saved scene placement / root / anchor / yaw & tuned env settings
+    # so in-place ZIP replacement stays at the exact same world position & orientation.
+    for pos_key in ("placement", "root", "root_point", "anchor", "anchor_position", "world_yaw_deg", "world_yaw_rad"):
+        if pos_key in prev_manifest and prev_manifest[pos_key] is not None:
             new_manifest[pos_key] = prev_manifest[pos_key]
-    if "env_settings" in prev_manifest and "env_settings" not in new_manifest:
+    if "placement" not in new_manifest:
+        # Backfill placement from existing active RegionBinding if prev_manifest didn't store it
+        active_b = (
+            db.query(RegionBinding)
+            .filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
+            .order_by(RegionBinding.updated_at.desc())
+            .first()
+        )
+        if active_b is not None:
+            bx = float(active_b.anchor_x or 0.0)
+            by = float(active_b.anchor_y or 0.0)
+            bz = float(active_b.fixed_altitude_m if active_b.fixed_altitude_m is not None else (active_b.anchor_z or 0.0))
+            byaw = float(active_b.rotation_yaw_deg or 0.0)
+            if any(abs(v) > 1e-6 for v in (bx, by, bz, byaw)):
+                new_manifest["placement"] = {
+                    "anchor_x": bx,
+                    "anchor_y": by,
+                    "anchor_z": bz,
+                    "rotation_yaw_deg": byaw,
+                }
+    if "env_settings" in prev_manifest and isinstance(prev_manifest["env_settings"], dict):
         new_manifest["env_settings"] = prev_manifest["env_settings"]
-    if "capabilities" in prev_manifest and "capabilities" not in new_manifest:
+    if "capabilities" in prev_manifest and isinstance(prev_manifest["capabilities"], dict):
         new_manifest["capabilities"] = prev_manifest["capabilities"]
+    if "audio_stream_url" in prev_manifest and prev_manifest["audio_stream_url"]:
+        new_manifest["audio_stream_url"] = prev_manifest["audio_stream_url"]
 
     if isinstance(new_manifest.get("scene"), dict):
         new_manifest["scene"]["id"] = scene.id
