@@ -308,12 +308,14 @@ def _collect_bundle_asset_refs(manifest: dict) -> list[str]:
         _add(terrain.get("splatmap"))
         _add(terrain.get("normalmap"))
         _add(terrain.get("albedo"))
+        _add(terrain.get("flowmap"))
     water = manifest.get("water")
     if isinstance(water, str):
         _add(water)
     elif isinstance(water, dict):
         _add(water.get("asset"))
         _add(water.get("config"))
+        _add(water.get("flowmap"))
 
     content = manifest.get("content")
     if isinstance(content, dict):
