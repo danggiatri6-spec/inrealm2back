@@ -2008,6 +2008,10 @@ def rez_scene_for_avatar(
         and abs(body.rotation_yaw_deg) < 1e-6
         and body.fixed_altitude_m is None
     )
+    is_viewer_default_rez = (
+        body.placement_mode == "parcel_center"
+        and abs(body.rotation_yaw_deg) < 1e-6
+    )
 
     saved_ax = body.anchor_x
     saved_ay = body.anchor_y
@@ -2017,7 +2021,9 @@ def rez_scene_for_avatar(
     saved_elev = body.elevation_mode
     saved_fixed_alt = body.fixed_altitude_m
 
-    if is_default_zero_placement and scene.current_revision >= 1:
+    req_z = float(body.fixed_altitude_m if body.fixed_altitude_m is not None else (body.anchor_z or 0.0))
+
+    if (is_default_zero_placement or is_viewer_default_rez) and scene.current_revision >= 1:
         rev = (
             db.query(SceneRevision)
             .filter(SceneRevision.scene_id == scene.id, SceneRevision.revision_number == scene.current_revision)
@@ -2032,7 +2038,8 @@ def rez_scene_for_avatar(
                     py = float(pl.get("anchor_y", 0.0) or 0.0)
                     pz = float(pl.get("anchor_z", 0.0) or 0.0)
                     pyaw = float(pl.get("rotation_yaw_deg", 0.0) or 0.0)
-                    if any(abs(v) > 1e-6 for v in (px, py, pz, pyaw)):
+                    same_floor_as_saved = is_default_zero_placement or (abs(req_z - pz) < 60.0)
+                    if any(abs(v) > 1e-6 for v in (px, py, pz, pyaw)) and same_floor_as_saved:
                         saved_ax, saved_ay, saved_az, saved_yaw = px, py, pz, pyaw
                         saved_mode = "manual_anchor"
                         saved_elev = "fixed_altitude"
@@ -2125,7 +2132,12 @@ def rez_scene_for_avatar(
             or abs(float(target_row.rotation_yaw_deg or 0.0)) > 1e-6
             or target_row.fixed_altitude_m is not None
         )
-        if not is_default_zero_placement or not existing_has_custom_placement:
+        existing_z = float(target_row.fixed_altitude_m if target_row.fixed_altitude_m is not None else (target_row.anchor_z or 0.0))
+        keep_existing_in_place = (
+            existing_has_custom_placement
+            and (is_default_zero_placement or (is_viewer_default_rez and abs(req_z - existing_z) < 60.0))
+        )
+        if not keep_existing_in_place:
             target_row.anchor_x = saved_ax
             target_row.anchor_y = saved_ay
             target_row.anchor_z = saved_az
@@ -2224,7 +2236,8 @@ def save_scene_placement_and_env(
             binding.rotation_yaw_deg = body.rotation_yaw_deg
         updated_binding = binding
 
-    if (body.env_settings is not None or body.audio_stream_url is not None) and scene.current_revision >= 1:
+    has_pos_update = any(v is not None for v in (body.anchor_x, body.anchor_y, body.anchor_z, body.rotation_yaw_deg))
+    if (has_pos_update or body.env_settings is not None or body.audio_stream_url is not None) and scene.current_revision >= 1:
         rev = (
             db.query(SceneRevision)
             .filter(
@@ -2235,6 +2248,13 @@ def save_scene_placement_and_env(
         )
         if rev is not None:
             manifest = json.loads(rev.manifest_json or "{}")
+            if has_pos_update and updated_binding is not None:
+                manifest["placement"] = {
+                    "anchor_x": float(updated_binding.anchor_x or 0.0),
+                    "anchor_y": float(updated_binding.anchor_y or 0.0),
+                    "anchor_z": float(updated_binding.fixed_altitude_m if updated_binding.fixed_altitude_m is not None else (updated_binding.anchor_z or 0.0)),
+                    "rotation_yaw_deg": float(updated_binding.rotation_yaw_deg or 0.0),
+                }
             if body.env_settings is not None:
                 manifest["env_settings"] = body.env_settings
             if body.audio_stream_url is not None:
@@ -4159,11 +4179,11 @@ async def owner_replace_scene_zip(
         if pos_key in prev_manifest and prev_manifest[pos_key] is not None:
             new_manifest[pos_key] = prev_manifest[pos_key]
     if "placement" not in new_manifest:
-        # Backfill placement from existing active RegionBinding if prev_manifest didn't store it
+        # Backfill placement from existing RegionBinding (active preferred, then latest historical)
         active_b = (
             db.query(RegionBinding)
-            .filter(RegionBinding.scene_id == scene.id, RegionBinding.enabled.is_(True))
-            .order_by(RegionBinding.updated_at.desc())
+            .filter(RegionBinding.scene_id == scene.id)
+            .order_by(RegionBinding.enabled.desc(), RegionBinding.updated_at.desc())
             .first()
         )
         if active_b is not None:
