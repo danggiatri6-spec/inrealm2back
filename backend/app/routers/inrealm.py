@@ -4147,6 +4147,16 @@ async def owner_replace_scene_zip(
             new_manifest["linked_imago_scene_id"] = prev_manifest["linked_imago_scene_id"]
         new_manifest.pop("source_viewer_scene_id", None)
 
+    # Always preserve saved scene anchor / root_point / yaw so in-place ZIP replacement
+    # stays aligned at the exact same world position & orientation as the previous scene.
+    for pos_key in ("root_point", "anchor", "anchor_position", "world_yaw_deg", "world_yaw_rad"):
+        if pos_key in prev_manifest:
+            new_manifest[pos_key] = prev_manifest[pos_key]
+    if "env_settings" in prev_manifest and "env_settings" not in new_manifest:
+        new_manifest["env_settings"] = prev_manifest["env_settings"]
+    if "capabilities" in prev_manifest and "capabilities" not in new_manifest:
+        new_manifest["capabilities"] = prev_manifest["capabilities"]
+
     if isinstance(new_manifest.get("scene"), dict):
         new_manifest["scene"]["id"] = scene.id
         new_manifest["scene"]["title"] = scene.title
