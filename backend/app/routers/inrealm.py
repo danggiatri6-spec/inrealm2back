@@ -3999,6 +3999,217 @@ def owner_sync_scene_imago(
     }
 
 
+@router.get("/owner/scenes/{scene_id}/export-zip")
+def owner_export_scene_zip(
+    scene_id: str,
+    revision_number: int | None = None,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Export any scene's revision manifest.json + all GLB/assets as a standard .zip archive."""
+    import io
+    import re
+    import zipfile
+    from urllib.parse import quote
+    from ..models import RevisionAsset
+
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+
+    target_rev = revision_number if revision_number is not None else max(1, int(scene.current_revision or 1))
+    rev = (
+        db.query(SceneRevision)
+        .filter(
+            SceneRevision.scene_id == scene.id,
+            SceneRevision.revision_number == target_rev,
+        )
+        .one_or_none()
+    )
+    if rev is None:
+        raise HTTPException(status_code=404, detail="Scene revision not found")
+
+    try:
+        manifest = json.loads(rev.manifest_json or "{}")
+    except Exception:
+        manifest = {}
+
+    assets = db.query(RevisionAsset).filter(RevisionAsset.revision_id == rev.id).all()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        zf.writestr("manifest.json", manifest_bytes)
+        for ra in assets:
+            rel_path = (ra.asset_path or "").lstrip("/").replace("\\", "/")
+            if not rel_path or ".." in rel_path.split("/"):
+                continue
+            data = storage.get_bytes(ra.sha256)
+            if data is None:
+                continue
+            compress = zipfile.ZIP_STORED if rel_path.lower().endswith(".glb") else zipfile.ZIP_DEFLATED
+            zf.writestr(rel_path, data, compress_type=compress)
+
+    safe_ascii = re.sub(r"[^A-Za-z0-9._-]+", "_", (scene.title or scene.id)).strip("_") or scene.id
+    ascii_name = f"{safe_ascii}-rev{target_rev}.zip"
+    utf8_name = quote(f"{(scene.title or scene.id).strip()}-rev{target_rev}.zip")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/owner/scenes/{scene_id}/replace-zip")
+async def owner_replace_scene_zip(
+    scene_id: str,
+    file: UploadFile = File(...),
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Replace an existing scene in-place from an uploaded ZIP bundle (keeps scene_id, bindings, and Imago link; rev + 1)."""
+    import io
+    import mimetypes
+    import zipfile
+    from ..models import RevisionAsset
+
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+
+    archive_bytes = await file.read()
+    if not archive_bytes:
+        raise HTTPException(status_code=422, detail="Uploaded ZIP file is empty")
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(archive_bytes), "r")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="Uploaded file is not a valid ZIP archive") from exc
+
+    entries: dict[str, bytes] = {}
+    with zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            raw_name = (info.filename or "").replace("\\", "/").lstrip("/")
+            parts = [p for p in raw_name.split("/") if p and p != "."]
+            if not parts or ".." in parts or parts[0] == "__MACOSX":
+                continue
+            entries["/".join(parts)] = zf.read(info)
+
+    manifest_key = None
+    prefix = ""
+    if "manifest.json" in entries:
+        manifest_key = "manifest.json"
+    else:
+        candidates = [k for k in entries if k.endswith("/manifest.json") and k.count("/") == 1]
+        if len(candidates) == 1:
+            manifest_key = candidates[0]
+            prefix = manifest_key.rsplit("/", 1)[0] + "/"
+
+    if not manifest_key:
+        raise HTTPException(status_code=422, detail="ZIP archive must contain manifest.json")
+
+    try:
+        new_manifest = json.loads(entries[manifest_key].decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid manifest.json: {exc}") from exc
+
+    if not isinstance(new_manifest, dict):
+        raise HTTPException(status_code=422, detail="manifest.json must be a JSON object")
+
+    # Preserve existing Imago linkage / standalone flags from current active revision
+    prev_rev = (
+        db.query(SceneRevision)
+        .filter(
+            SceneRevision.scene_id == scene.id,
+            SceneRevision.revision_number == scene.current_revision,
+        )
+        .one_or_none()
+    )
+    try:
+        prev_manifest = json.loads((prev_rev.manifest_json if prev_rev else None) or "{}")
+    except Exception:
+        prev_manifest = {}
+
+    if prev_manifest.get("imago_standalone"):
+        new_manifest["imago_standalone"] = True
+        if prev_manifest.get("source_viewer_scene_id"):
+            new_manifest["source_viewer_scene_id"] = prev_manifest["source_viewer_scene_id"]
+        new_manifest.pop("linked_imago_scene_id", None)
+    else:
+        new_manifest.pop("imago_standalone", None)
+        if prev_manifest.get("linked_imago_scene_id"):
+            new_manifest["linked_imago_scene_id"] = prev_manifest["linked_imago_scene_id"]
+        new_manifest.pop("source_viewer_scene_id", None)
+
+    if isinstance(new_manifest.get("scene"), dict):
+        new_manifest["scene"]["id"] = scene.id
+        new_manifest["scene"]["title"] = scene.title
+    new_manifest["sceneId"] = scene.id
+    new_manifest["name"] = scene.title
+
+    skip_names = {"manifest.json", "assets.json", "readme_import.txt", "readme.txt", "readme.md"}
+    asset_files: list[tuple[str, bytes]] = []
+    for full_rel in sorted(entries.keys()):
+        if prefix and not full_rel.startswith(prefix):
+            continue
+        rel = full_rel[len(prefix):] if prefix else full_rel
+        if not rel or rel.lower() in skip_names:
+            continue
+        asset_files.append((rel, entries[full_rel]))
+
+    next_rev_num = max(1, int(scene.current_revision or 0) + 1)
+    new_rev = SceneRevision(
+        scene_id=scene.id,
+        revision_number=next_rev_num,
+        manifest_json=json.dumps(new_manifest, ensure_ascii=False),
+    )
+    db.add(new_rev)
+    db.flush()
+
+    for rel_path, data in asset_files:
+        digest = storage.put_bytes(data)
+        guessed, _ = mimetypes.guess_type(rel_path)
+        if rel_path.lower().endswith(".glb"):
+            media_type = "model/gltf-binary"
+        elif rel_path.lower().endswith(".gltf"):
+            media_type = "model/gltf+json"
+        elif rel_path.lower().endswith(".json"):
+            media_type = "application/json"
+        elif rel_path.lower().endswith(".png"):
+            media_type = "image/png"
+        else:
+            media_type = guessed or "application/octet-stream"
+        db.add(
+            RevisionAsset(
+                revision_id=new_rev.id,
+                asset_path=rel_path,
+                sha256=digest,
+                size_bytes=len(data),
+                media_type=media_type,
+            )
+        )
+
+    scene.current_revision = next_rev_num
+    scene.updated_at = datetime.now(timezone.utc)
+    db.commit()
+
+    model_count = len(((new_manifest.get("content") or {}).get("models")) or [])
+    return {
+        "ok": True,
+        "scene_id": scene.id,
+        "title": scene.title,
+        "new_revision": next_rev_num,
+        "asset_count": len(asset_files),
+        "model_count": model_count,
+    }
+
+
 @router.get("/owner/scenes/{scene_id}/usage")
 def owner_get_scene_usage(
     scene_id: str,
