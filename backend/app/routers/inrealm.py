@@ -2063,14 +2063,16 @@ def rez_scene_for_avatar(
                 "parcel_id": row.parcel_id,
             })
 
-    # Disable any OTHER scene's active binding owned by THIS SAME avatar/gateway
-    # on the same region/parcel slot so clicking 'Rez Scene' always switches to
-    # the newly selected scene. Other avatars' bindings on the same parcel stay active!
+    # Disable any OTHER scene's active binding on the same region/parcel if:
+    # (a) it is owned by THIS SAME avatar/gateway, OR
+    # (b) its vertical altitude is within 60m of the newly rezzed scene (minimum 60m vertical floor separation!).
+    # This prevents Admin-bound scenes and Avatar-rezzed scenes from fighting on the same floor while still
+    # allowing multi-story skyboxes separated by >= 60m vertically.
+    new_rez_z = float(saved_fixed_alt if saved_fixed_alt is not None else (saved_az or 0.0))
     other_active = (
         db.query(RegionBinding)
         .filter(
             RegionBinding.scene_id != scene.id,
-            RegionBinding.gateway_id == gw_id,
             RegionBinding.enabled.is_(True),
         )
         .all()
@@ -2082,7 +2084,11 @@ def rez_scene_for_avatar(
             (row_region == target_region.lower() or row_region == "")
             and (row_parcel == target_parcel.lower() or row_parcel == "")
         )
-        if same_slot:
+        if not same_slot:
+            continue
+        row_z = float(row.fixed_altitude_m if row.fixed_altitude_m is not None else (row.anchor_z or 0.0))
+        too_close_vertically = abs(row_z - new_rez_z) < 60.0
+        if row.gateway_id == gw_id or too_close_vertically:
             row.enabled = False
             unbound.append({
                 "id": row.id,
