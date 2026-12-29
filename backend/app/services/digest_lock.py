@@ -98,9 +98,65 @@ def digest_locks(
     *,
     db_engine: Engine = default_engine,
 ) -> Iterator[None]:
-    """Acquire multiple digest locks in deterministic order to avoid deadlocks."""
+    """Acquire multiple digest locks in deterministic order on a single dedicated connection.
+
+    Using one AUTOCOMMIT connection avoids exhausting the SQLAlchemy connection pool
+    when a scene pack/bundle imports many unique assets at once.
+    """
     ordered = sorted(set(digests))
-    with ExitStack() as stack:
-        for digest in ordered:
-            stack.enter_context(digest_lock(digest, db_engine=db_engine))
+    if not ordered:
         yield
+        return
+
+    for sha256 in ordered:
+        if len(sha256) != 64 or any(ch not in "0123456789abcdef" for ch in sha256):
+            raise ValueError("Invalid SHA-256 digest")
+
+    if db_engine.dialect.name != "postgresql":
+        yield
+        return
+
+    try:
+        connection = db_engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        )
+    except SQLAlchemyTimeoutError as exc:
+        raise DigestLockUnavailable("Timed out waiting for a database connection for digest lock") from exc
+
+    acquired: list[str] = []
+    try:
+        connection.execute(
+            text("SELECT set_config('lock_timeout', :timeout, false)"),
+            {"timeout": LOCK_TIMEOUT},
+        )
+        for sha256 in ordered:
+            connection.execute(
+                text("SELECT pg_advisory_lock(hashtextextended(:digest, 0))"),
+                {"digest": sha256},
+            )
+            acquired.append(sha256)
+    except BaseException as exc:
+        try:
+            connection.invalidate()
+        finally:
+            connection.close()
+        if isinstance(exc, SQLAlchemyTimeoutError) or _sqlstate(exc) == "55P03":
+            raise DigestLockUnavailable("Timed out waiting for the digest lock") from exc
+        raise
+
+    try:
+        yield
+    finally:
+        try:
+            for sha256 in reversed(acquired):
+                unlocked = connection.execute(
+                    text("SELECT pg_advisory_unlock(hashtextextended(:digest, 0))"),
+                    {"digest": sha256},
+                ).scalar_one()
+                if not unlocked:
+                    raise RuntimeError("PostgreSQL digest advisory lock was not held at unlock")
+        except BaseException:
+            connection.invalidate()
+            raise
+        finally:
+            connection.close()
