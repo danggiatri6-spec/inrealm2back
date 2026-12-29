@@ -3686,6 +3686,8 @@ class SafeDeleteSceneRequest(BaseModel):
 class UpdateSceneCapabilitiesRequest(BaseModel):
     sky: bool = True
     ocean: bool = False
+    lake: bool = False
+    river: bool = False
     river_lake: bool = False
     season: bool = False
     wind: bool = False
@@ -3701,7 +3703,7 @@ def owner_update_scene_capabilities(
     owner_id: str = Depends(require_owner),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Update a scene's capabilities flags (sky, ocean, river_lake, season) on its active revision."""
+    """Update a scene's capabilities flags (sky, ocean, lake, river, season, wind, foliage_scale) on its active revision."""
     scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found")
@@ -3713,10 +3715,14 @@ def owner_update_scene_capabilities(
         )
         .one_or_none()
     )
+    has_lake = bool(body.lake or (body.river_lake and not body.river))
+    has_river = bool(body.river)
     caps = {
         "sky": bool(body.sky),
         "ocean": bool(body.ocean),
-        "river_lake": bool(body.river_lake),
+        "lake": has_lake,
+        "river": has_river,
+        "river_lake": bool(has_lake or has_river),
         "season": bool(body.season),
         "wind": bool(body.wind),
         "foliage_scale": bool(body.foliage_scale),
@@ -3998,18 +4004,30 @@ def _build_public_scene_payload(db: Session, s: Scene, base_url: str) -> dict[st
             manifest = {}
     gt = str(manifest.get("ground_type") or "ocean")
     raw_caps = manifest.get("capabilities") if isinstance(manifest.get("capabilities"), dict) else None
-    caps = (
-        {
+    if raw_caps is not None:
+        c_lake = bool(raw_caps.get("lake", False)) or (bool(raw_caps.get("river_lake", False)) and not bool(raw_caps.get("river", False)))
+        c_river = bool(raw_caps.get("river", False))
+        caps = {
             "sky": bool(raw_caps.get("sky", True)),
             "ocean": bool(raw_caps.get("ocean", gt == "ocean")),
-            "river_lake": bool(raw_caps.get("river_lake", False)),
+            "lake": c_lake,
+            "river": c_river,
+            "river_lake": bool(c_lake or c_river),
             "season": bool(raw_caps.get("season", False)),
             "wind": bool(raw_caps.get("wind", False)),
             "foliage_scale": bool(raw_caps.get("foliage_scale", False)),
         }
-        if raw_caps is not None
-        else {"sky": True, "ocean": bool(manifest.get("ocean_enabled", gt != "land_only")), "river_lake": False, "season": False, "wind": False, "foliage_scale": False}
-    )
+    else:
+        caps = {
+            "sky": True,
+            "ocean": bool(manifest.get("ocean_enabled", gt != "land_only")),
+            "lake": False,
+            "river": False,
+            "river_lake": False,
+            "season": False,
+            "wind": False,
+            "foliage_scale": False,
+        }
     assets_out: list[dict[str, Any]] = []
     if rev is not None:
         for ra in db.query(RevisionAsset).filter(RevisionAsset.revision_id == rev.id).all():

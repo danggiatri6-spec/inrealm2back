@@ -112,21 +112,32 @@ def list_scenes(
                 mc = len(((m.get("content") or {}).get("models")) or [])
                 raw_caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else None
                 if raw_caps is not None:
+                    c_lake = bool(raw_caps.get("lake", False)) or (bool(raw_caps.get("river_lake", False)) and not bool(raw_caps.get("river", False)))
+                    c_river = bool(raw_caps.get("river", False))
                     caps = {
                         "sky": bool(raw_caps.get("sky", True)),
                         "ocean": bool(raw_caps.get("ocean", gt == "ocean")),
-                        "river_lake": bool(raw_caps.get("river_lake", False)),
+                        "lake": c_lake,
+                        "river": c_river,
+                        "river_lake": bool(c_lake or c_river),
                         "season": bool(raw_caps.get("season", False)),
+                        "wind": bool(raw_caps.get("wind", False)),
+                        "foliage_scale": bool(raw_caps.get("foliage_scale", False)),
                     }
                 else:
+                    is_stream = gt in ("stream_valley", "alpine_valley")
                     caps = {
                         "sky": True,
                         "ocean": bool(m.get("ocean_enabled", gt != "land_only")),
-                        "river_lake": gt in ("stream_valley", "alpine_valley"),
+                        "lake": False,
+                        "river": is_stream,
+                        "river_lake": is_stream,
                         "season": False,
+                        "wind": False,
+                        "foliage_scale": False,
                     }
             except Exception:
-                gt, mc, caps = "", 0, {"sky": True, "ocean": True, "river_lake": False, "season": False}
+                gt, mc, caps = "", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False}
             rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc, caps)
 
     # Resolve avatar:<uuid> owner_ids to friendly SL avatar names
@@ -150,7 +161,7 @@ def list_scenes(
         item = _scene_out(s)
         gt, mc, caps = rev_info.get(
             (s.id, s.current_revision),
-            ("", 0, {"sky": True, "ocean": True, "river_lake": False, "season": False}),
+            ("", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False}),
         )
         item.ground_type = gt
         item.model_count = mc
