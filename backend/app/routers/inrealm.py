@@ -3768,6 +3768,237 @@ def owner_update_scene_capabilities(
     return {"ok": True, "scene_id": scene.id, "capabilities": caps}
 
 
+class CloneToImagoRequest(BaseModel):
+    title: str | None = None
+
+
+class SyncImagoRequest(BaseModel):
+    direction: str = Field(pattern="^(viewer_to_web|web_to_viewer)$")
+    target_scene_id: str | None = None
+
+
+def _copy_revision_assets(db: Session, src_rev: SceneRevision | None, dst_rev: SceneRevision) -> int:
+    from ..models import RevisionAsset
+
+    if src_rev is None:
+        return 0
+    src_assets = db.query(RevisionAsset).filter(RevisionAsset.revision_id == src_rev.id).all()
+    count = 0
+    for ra in src_assets:
+        db.add(
+            RevisionAsset(
+                revision_id=dst_rev.id,
+                asset_path=ra.asset_path,
+                sha256=ra.sha256,
+                size_bytes=ra.size_bytes,
+                media_type=ra.media_type,
+            )
+        )
+        count += 1
+    return count
+
+
+@router.post("/owner/scenes/{scene_id}/clone-to-imago")
+def owner_clone_scene_to_imago(
+    scene_id: str,
+    body: CloneToImagoRequest | None = None,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Create a standalone Imago Web scene copy from a Viewer scene, linked for bidirectional sync."""
+    from ..security import new_opaque_id
+
+    src_scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if src_scene is None:
+        raise HTTPException(status_code=404, detail="Source scene not found")
+
+    src_rev = (
+        db.query(SceneRevision)
+        .filter(
+            SceneRevision.scene_id == src_scene.id,
+            SceneRevision.revision_number == src_scene.current_revision,
+        )
+        .one_or_none()
+    )
+    try:
+        src_manifest = json.loads((src_rev.manifest_json if src_rev else None) or "{}")
+    except Exception:
+        src_manifest = {}
+
+    if src_manifest.get("imago_standalone"):
+        raise HTTPException(status_code=400, detail="This scene is already an Imago standalone scene.")
+
+    existing_linked_id = str(src_manifest.get("linked_imago_scene_id") or "").strip()
+    if existing_linked_id:
+        existing_imago = db.query(Scene).filter(Scene.id == existing_linked_id).one_or_none()
+        if existing_imago is not None:
+            return {
+                "ok": True,
+                "already_exists": True,
+                "viewer_scene_id": src_scene.id,
+                "imago_scene_id": existing_imago.id,
+                "title": existing_imago.title,
+                "imago_url": f"https://inrealm.cc/?world=inrealm:{existing_imago.id}",
+            }
+
+    new_id = new_opaque_id("scene")
+    new_title = ((body.title if body else None) or src_scene.title or "Untitled Scene").strip()
+    imago_manifest = json.loads(json.dumps(src_manifest))
+    imago_manifest["imago_standalone"] = True
+    imago_manifest["source_viewer_scene_id"] = src_scene.id
+    imago_manifest.pop("linked_imago_scene_id", None)
+    if isinstance(imago_manifest.get("scene"), dict):
+        imago_manifest["scene"]["id"] = new_id
+        imago_manifest["scene"]["title"] = new_title
+
+    now = datetime.now(timezone.utc)
+    imago_scene = Scene(
+        id=new_id,
+        owner_id=owner_id,
+        title=new_title,
+        description=src_scene.description or f"Imago standalone copy of {src_scene.title}",
+        visibility="public",
+        status="published",
+        current_revision=1,
+        source_scene_id=src_scene.id,
+    )
+    db.add(imago_scene)
+    db.flush()
+
+    imago_rev = SceneRevision(
+        scene_id=imago_scene.id,
+        revision_number=1,
+        manifest_json=json.dumps(imago_manifest, ensure_ascii=False),
+    )
+    db.add(imago_rev)
+    db.flush()
+    copied_assets = _copy_revision_assets(db, src_rev, imago_rev)
+
+    # Link source Viewer scene to the new Imago copy
+    src_manifest["linked_imago_scene_id"] = imago_scene.id
+    if src_rev is None:
+        src_scene.current_revision = max(1, int(src_scene.current_revision or 1))
+        src_rev = SceneRevision(
+            scene_id=src_scene.id,
+            revision_number=src_scene.current_revision,
+            manifest_json=json.dumps(src_manifest, ensure_ascii=False),
+        )
+        db.add(src_rev)
+    else:
+        src_rev.manifest_json = json.dumps(src_manifest, ensure_ascii=False)
+    src_scene.updated_at = now
+    db.commit()
+
+    return {
+        "ok": True,
+        "already_exists": False,
+        "viewer_scene_id": src_scene.id,
+        "imago_scene_id": imago_scene.id,
+        "title": imago_scene.title,
+        "copied_assets": copied_assets,
+        "imago_url": f"https://inrealm.cc/?world=inrealm:{imago_scene.id}",
+    }
+
+
+@router.post("/owner/scenes/{scene_id}/sync-imago")
+def owner_sync_scene_imago(
+    scene_id: str,
+    body: SyncImagoRequest,
+    owner_id: str = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Bidirectional sync between a Viewer scene and its standalone Imago Web copy."""
+    scene = db.query(Scene).filter(Scene.id == scene_id).one_or_none()
+    if scene is None:
+        raise HTTPException(status_code=404, detail="Scene not found")
+
+    rev = (
+        db.query(SceneRevision)
+        .filter(
+            SceneRevision.scene_id == scene.id,
+            SceneRevision.revision_number == scene.current_revision,
+        )
+        .one_or_none()
+    )
+    try:
+        manifest = json.loads((rev.manifest_json if rev else None) or "{}")
+    except Exception:
+        manifest = {}
+
+    is_imago = bool(manifest.get("imago_standalone", False))
+    if is_imago:
+        imago_scene = scene
+        viewer_id = (body.target_scene_id or manifest.get("source_viewer_scene_id") or scene.source_scene_id or "").strip()
+        viewer_scene = db.query(Scene).filter(Scene.id == viewer_id).one_or_none() if viewer_id else None
+    else:
+        viewer_scene = scene
+        imago_id = (body.target_scene_id or manifest.get("linked_imago_scene_id") or "").strip()
+        imago_scene = db.query(Scene).filter(Scene.id == imago_id).one_or_none() if imago_id else None
+
+    if viewer_scene is None or imago_scene is None:
+        raise HTTPException(status_code=404, detail="Paired Viewer/Imago scene not found. Please create Imago copy first.")
+
+    src_scene, dst_scene = (
+        (viewer_scene, imago_scene)
+        if body.direction == "viewer_to_web"
+        else (imago_scene, viewer_scene)
+    )
+    src_rev = (
+        db.query(SceneRevision)
+        .filter(
+            SceneRevision.scene_id == src_scene.id,
+            SceneRevision.revision_number == src_scene.current_revision,
+        )
+        .one_or_none()
+    )
+    try:
+        src_manifest = json.loads((src_rev.manifest_json if src_rev else None) or "{}")
+    except Exception:
+        src_manifest = {}
+
+    dst_manifest = json.loads(json.dumps(src_manifest))
+    if body.direction == "viewer_to_web":
+        dst_manifest["imago_standalone"] = True
+        dst_manifest["source_viewer_scene_id"] = viewer_scene.id
+        dst_manifest.pop("linked_imago_scene_id", None)
+    else:
+        dst_manifest["imago_standalone"] = False
+        dst_manifest["linked_imago_scene_id"] = imago_scene.id
+        dst_manifest.pop("source_viewer_scene_id", None)
+
+    if isinstance(dst_manifest.get("scene"), dict):
+        dst_manifest["scene"]["id"] = dst_scene.id
+        dst_manifest["scene"]["title"] = dst_scene.title
+
+    next_rev_num = max(1, int(dst_scene.current_revision or 0) + 1)
+    dst_rev = SceneRevision(
+        scene_id=dst_scene.id,
+        revision_number=next_rev_num,
+        manifest_json=json.dumps(dst_manifest, ensure_ascii=False),
+    )
+    db.add(dst_rev)
+    db.flush()
+    copied_assets = _copy_revision_assets(db, src_rev, dst_rev)
+
+    dst_scene.current_revision = next_rev_num
+    dst_scene.updated_at = datetime.now(timezone.utc)
+    if body.direction == "viewer_to_web":
+        dst_scene.status = "published"
+        dst_scene.visibility = "public"
+    db.commit()
+
+    return {
+        "ok": True,
+        "direction": body.direction,
+        "viewer_scene_id": viewer_scene.id,
+        "imago_scene_id": imago_scene.id,
+        "target_scene_id": dst_scene.id,
+        "new_revision": next_rev_num,
+        "copied_assets": copied_assets,
+        "imago_url": f"https://inrealm.cc/?world=inrealm:{imago_scene.id}",
+    }
+
+
 @router.get("/owner/scenes/{scene_id}/usage")
 def owner_get_scene_usage(
     scene_id: str,
@@ -4084,8 +4315,18 @@ def list_public_inrealm_scenes(
         .order_by(Scene.updated_at.desc())
         .all()
     )
+    existing_ids = {s.id for s in rows}
+    payloads = []
+    for s in rows:
+        p = _build_public_scene_payload(db, s, base_url)
+        m = p.get("manifest") if isinstance(p.get("manifest"), dict) else {}
+        linked_imago = str(m.get("linked_imago_scene_id") or "").strip()
+        # Avoid showing duplicate entries when a Viewer scene already has a standalone Imago copy
+        if not m.get("imago_standalone") and linked_imago and linked_imago in existing_ids:
+            continue
+        payloads.append(p)
     return JSONResponse(
-        content={"scenes": [_build_public_scene_payload(db, s, base_url) for s in rows]},
+        content={"scenes": payloads},
         headers={
             "Access-Control-Allow-Origin": "*",
             "Cache-Control": "no-cache",

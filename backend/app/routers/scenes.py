@@ -102,7 +102,8 @@ def list_scenes(
         q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin", "local-owner"]))
     rows = q.order_by(Scene.updated_at.desc()).all()
     scene_ids = [s.id for s in rows]
-    rev_info: dict[tuple[str, int], tuple[str, int, dict[str, bool]]] = {}
+    rev_info: dict[tuple[str, int], tuple[str, int, dict[str, bool], bool, str | None, str | None]] = {}
+    existing_scene_ids = set(scene_ids)
     if scene_ids:
         revs = db.query(SceneRevision).filter(SceneRevision.scene_id.in_(scene_ids)).all()
         for rv in revs:
@@ -110,6 +111,13 @@ def list_scenes(
                 m = json.loads(rv.manifest_json or "{}")
                 gt = str(m.get("ground_type") or "")
                 mc = len(((m.get("content") or {}).get("models")) or [])
+                imago_standalone = bool(m.get("imago_standalone", False))
+                linked_imago = str(m.get("linked_imago_scene_id") or "").strip() or None
+                if linked_imago and linked_imago not in existing_scene_ids:
+                    linked_imago = None
+                source_viewer = str(m.get("source_viewer_scene_id") or "").strip() or None
+                if source_viewer and source_viewer not in existing_scene_ids:
+                    source_viewer = None
                 raw_caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else None
                 if raw_caps is not None:
                     c_lake = bool(raw_caps.get("lake", False)) or (bool(raw_caps.get("river_lake", False)) and not bool(raw_caps.get("river", False)))
@@ -138,7 +146,8 @@ def list_scenes(
                     }
             except Exception:
                 gt, mc, caps = "", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False}
-            rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc, caps)
+                imago_standalone, linked_imago, source_viewer = False, None, None
+            rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc, caps, imago_standalone, linked_imago, source_viewer)
 
     # Resolve avatar:<uuid> owner_ids to friendly SL avatar names
     avatar_name_by_owner: dict[str, str] = {}
@@ -159,13 +168,16 @@ def list_scenes(
     out: list[SceneOut] = []
     for s in rows:
         item = _scene_out(s)
-        gt, mc, caps = rev_info.get(
+        gt, mc, caps, imago_standalone, linked_imago, source_viewer = rev_info.get(
             (s.id, s.current_revision),
-            ("", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False}),
+            ("", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False}, False, None, None),
         )
         item.ground_type = gt
         item.model_count = mc
         item.capabilities = caps
+        item.imago_standalone = imago_standalone
+        item.linked_imago_scene_id = linked_imago
+        item.source_viewer_scene_id = source_viewer
         oid = (s.owner_id or "").strip()
         if oid.startswith("avatar:"):
             cname = avatar_name_by_owner.get(oid, "")
