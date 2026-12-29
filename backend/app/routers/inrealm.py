@@ -1850,6 +1850,36 @@ def list_rezzable_scenes(
                 .order_by(RegionBinding.id.desc())
                 .first()
             )
+            rev = (
+                db.query(SceneRevision)
+                .filter(SceneRevision.scene_id == s.id, SceneRevision.revision_number == s.current_revision)
+                .first()
+            )
+            manifest: dict[str, Any] = {}
+            if rev is not None and rev.manifest_json:
+                try:
+                    parsed = json.loads(rev.manifest_json)
+                    if isinstance(parsed, dict):
+                        manifest = parsed
+                except Exception:
+                    manifest = {}
+            gt = str(manifest.get("ground_type") or "ocean")
+            raw_caps = manifest.get("capabilities") if isinstance(manifest.get("capabilities"), dict) else None
+            caps = (
+                {
+                    "sky": bool(raw_caps.get("sky", True)),
+                    "ocean": bool(raw_caps.get("ocean", gt == "ocean")),
+                    "river_lake": bool(raw_caps.get("river_lake", False)),
+                    "season": bool(raw_caps.get("season", False)),
+                }
+                if raw_caps is not None
+                else {
+                    "sky": True,
+                    "ocean": bool(manifest.get("ocean_enabled", gt != "land_only")),
+                    "river_lake": bool(manifest.get("water")),
+                    "season": False,
+                }
+            )
             items.append({
                 "scene_id": s.id,
                 "title": s.title,
@@ -1857,6 +1887,7 @@ def list_rezzable_scenes(
                 "visibility": s.visibility or "public",
                 "status": s.status or "published",
                 "current_revision": s.current_revision,
+                "capabilities": caps,
                 "active_binding": _binding_summary(active) if active else None,
             })
     role = _avatar_role(db, identity)
