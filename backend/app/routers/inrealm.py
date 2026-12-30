@@ -35,7 +35,7 @@ from ..models import (
     SceneAvatarGrant,
     SceneRevision,
 )
-from ..security import SLIdentity, hash_token, require_owner, require_sl_avatar, new_opaque_id
+from ..security import SLIdentity, hash_token, require_owner, require_sl_avatar, require_sl_avatar_or_unsigned, new_opaque_id
 
 router = APIRouter(prefix="/api/v1/inrealm", tags=["inrealm-sl"])
 
@@ -1010,7 +1010,7 @@ def _get_allowed_avatar_row(db: Session, identity: SLIdentity) -> InRealmSceneAl
     return None
 
 
-TRIAL_DURATION_SEC = 5 * 60
+TRIAL_DURATION_SEC = 15 * 60
 TRIAL_WARNING_SEC = 60
 TRIAL_COOLDOWN_SEC = 2 * 60 * 60
 
@@ -1785,12 +1785,29 @@ def owner_delete_scene_user(
     return Response(status_code=204)
 
 
-@router.get("/trial/status")
-def get_trial_status(
-    identity: SLIdentity = Depends(require_sl_avatar),
+@router.get("/viewer-key/auto-sync")
+def auto_sync_viewer_key(
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Return paid/trial status and trigger auto-derez if a 5-min unpaid trial expired."""
+    """Auto-recover Viewer Key for already-paid/allowed avatars; strictly 403 for unpaid avatars."""
+    if not _avatar_is_paid(db, identity):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Avatar is not paid/authorized")
+    viewer_key = os.getenv("INREALM_VIEWER_SECRET", "").strip()
+    return {
+        "ok": True,
+        "avatar_uuid": identity.avatar_uuid,
+        "avatar_name": identity.username,
+        "viewer_key": viewer_key,
+    }
+
+
+@router.get("/trial/status")
+def get_trial_status(
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return paid/trial status and trigger auto-derez if a 15-min unpaid trial expired."""
     paid = _avatar_is_paid(db, identity)
     if paid:
         return {"paid": True, "trial": {"active": False, "in_cooldown": False, "remaining_sec": 0, "warn_1min": False}}
@@ -1800,18 +1817,20 @@ def get_trial_status(
 
 @router.get("/scenes")
 def list_rezzable_scenes(
-    identity: SLIdentity = Depends(require_sl_avatar),
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """List scenes this avatar can rez (paid users unlimited; unpaid users can try all scenes for 5 min)."""
+    """List scenes this avatar can rez (paid users unlimited; unpaid users can see & try public scenes for 15 min)."""
     paid = _avatar_is_paid(db, identity)
     trial = {"active": False, "in_cooldown": False, "remaining_sec": 0, "warn_1min": False}
     if not paid:
         trial = _check_or_start_trial(db, identity, start_if_ready=False)
     authorized = paid or not trial.get("in_cooldown", False)
     items = []
-    if authorized:
-        public_scenes = db.query(Scene).filter(Scene.status == "published", Scene.visibility == "public").order_by(Scene.updated_at.desc()).all()
+    # Always list public scenes even for unpaid/unsigned users so they can browse & try for 15 min
+    public_scenes = db.query(Scene).filter(Scene.status == "published", Scene.visibility == "public").order_by(Scene.updated_at.desc()).all()
+    private_scenes = []
+    if authorized and identity.session_id != "sl-unsigned":
         granted_ids = [
             g.scene_id
             for g in db.query(SceneAvatarGrant)
@@ -1837,6 +1856,7 @@ def list_rezzable_scenes(
             s for s in private_scenes
             if not (s.owner_id or "").startswith("avatar:") or s.owner_id == my_owner_key
         ]
+    if authorized or public_scenes:
         seen_ids: set[str] = set()
         scenes = []
         for candidate in [*private_scenes, *public_scenes]:
@@ -1911,7 +1931,7 @@ def list_rezzable_scenes(
 def rez_scene_for_avatar(
     scene_id: str,
     body: RezSceneRequest,
-    identity: SLIdentity = Depends(require_sl_avatar),
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Rez a scene at a new region/parcel using avatar identity only, auto-unbinding any previous parcel."""
@@ -1923,12 +1943,17 @@ def rez_scene_for_avatar(
             wait_min = max(1, (int(trial.get("cooldown_remaining_sec", 0)) + 59) // 60)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Free 5-minute trial ended. Try again in {wait_min} min, or click 'Pay for InRealm Scene' to keep using scenes now.",
+                detail=f"Free 15-minute trial ended. Try again in {wait_min} min, or click 'Pay for InRealm Scene' to keep using scenes now.",
             )
     scene = db.query(Scene).filter(Scene.id == scene_id, Scene.status == "published").one_or_none()
     if scene is None:
         raise HTTPException(status_code=404, detail="Scene not found or not published")
     if scene.visibility in {"private", "unlisted"}:
+        if identity.session_id == "sl-unsigned":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Viewer Key required for non-public scenes",
+            )
         grant = db.query(SceneAvatarGrant).filter(
             SceneAvatarGrant.scene_id == scene.id,
             SceneAvatarGrant.avatar_uuid == identity.avatar_uuid,
@@ -2725,7 +2750,7 @@ class DirectPayRequest(BaseModel):
 @router.post("/parcels/direct-pay")
 def record_direct_viewer_pay(
     body: DirectPayRequest,
-    identity: SLIdentity = Depends(require_sl_avatar),
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Bind the paying SL avatar, credit L$, unlock parcel access, and return their Viewer Key."""
