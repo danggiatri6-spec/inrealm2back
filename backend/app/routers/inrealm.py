@@ -2004,13 +2004,13 @@ def rez_scene_for_avatar(
         for b in active_gw_bindings
     }
     target_slot = (target_region.lower(), target_parcel.lower())
-    if target_slot not in active_slots and len(active_slots) >= max_parcels:
+    if paid and target_slot not in active_slots and len(active_slots) >= 1:
         if not body.confirm_extra_slot:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
                     f"EXTRA_PARCEL_FEE_REQUIRED: 每个 Parcel 捆绑 Scene 需要单独计费，费用为 {weekly_cost} L$/week，请确认。"
-                    "（或点击「Change Parcel」转移原地块，或点击「Pay for InRealm Scene」充值）"
+                    "（选择「Change Parcel」转移原地块，或选择「Pay for New Parcel」为新地块付费开通）"
                 ),
             )
         if allowed_row is not None:
