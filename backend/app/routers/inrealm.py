@@ -2023,6 +2023,21 @@ def get_parcel_private_plant_scenes(
     }
 
 
+BASIC_SCENE_WEEKLY_LINDEN = 25
+FULL_SCENE_WEEKLY_LINDEN = 65
+
+
+def _scene_tier_and_price(scene: Scene, manifest: dict[str, Any] | None = None) -> tuple[str, int]:
+    """Return ('basic', 25) for Basic Scenes (water/land/sky only) or ('full', 65) for Full Scenes."""
+    m = manifest or {}
+    raw_tier = str(m.get("tier") or "").strip().lower()
+    sid = str(scene.id or "").strip().lower()
+    title = str(scene.title or "").strip().lower()
+    if raw_tier == "basic" or sid.startswith("basic_") or title.startswith("basic -") or title.startswith("basic:"):
+        return ("basic", BASIC_SCENE_WEEKLY_LINDEN)
+    return ("full", FULL_SCENE_WEEKLY_LINDEN)
+
+
 @router.get("/scenes")
 def list_rezzable_scenes(
     identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
@@ -2112,12 +2127,15 @@ def list_rezzable_scenes(
                     "foliage_scale": False,
                 }
             )
+            tier, weekly_price = _scene_tier_and_price(s, manifest)
             items.append({
                 "scene_id": s.id,
                 "title": s.title,
                 "description": s.description,
                 "visibility": s.visibility or "public",
                 "status": s.status or "published",
+                "tier": tier,
+                "weekly_price": weekly_price,
                 "current_revision": s.current_revision,
                 "capabilities": caps,
                 "active_binding": _binding_summary(active) if active else None,
@@ -2201,7 +2219,11 @@ def rez_scene_for_avatar(
             ),
         )
     max_parcels = max(1, int(allowed_row.max_concurrent_scenes or 1)) if allowed_row is not None else 1
-    weekly_cost = int(allowed_row.price_linden_per_week_scene or 65) if allowed_row is not None else 65
+    scene_tier, tier_default_price = _scene_tier_and_price(scene)
+    if scene_tier == "basic":
+        weekly_cost = BASIC_SCENE_WEEKLY_LINDEN
+    else:
+        weekly_cost = int(allowed_row.price_linden_per_week_scene or FULL_SCENE_WEEKLY_LINDEN) if allowed_row is not None else FULL_SCENE_WEEKLY_LINDEN
     active_gw_bindings = (
         db.query(RegionBinding)
         .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
