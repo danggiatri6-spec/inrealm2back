@@ -1815,6 +1815,214 @@ def get_trial_status(
     return {"paid": False, "trial": trial}
 
 
+# ---------------------------------------------------------------------------
+# Private Scene (Poly Haven Plant Pack) — 1 Avatar = 1 Parcel, visible to ALL
+# ---------------------------------------------------------------------------
+def _ensure_private_plant_scenes_table(db: Session) -> None:
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS inrealm_private_plant_scenes (
+                avatar_uuid VARCHAR(64) PRIMARY KEY,
+                avatar_name VARCHAR(128) NOT NULL DEFAULT '',
+                region_name VARCHAR(128) NOT NULL,
+                parcel_local_id INTEGER NOT NULL,
+                anchor_json TEXT NOT NULL DEFAULT '[0,0,0]',
+                seed INTEGER NOT NULL DEFAULT 1,
+                density VARCHAR(16) NOT NULL DEFAULT 'medium',
+                foundation_planting BOOLEAN NOT NULL DEFAULT TRUE,
+                counts_json TEXT NOT NULL DEFAULT '{}',
+                instances_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_inrealm_private_plant_parcel "
+            "ON inrealm_private_plant_scenes (region_name, parcel_local_id)"
+        )
+    )
+    db.commit()
+
+
+class PrivatePlantSceneRezRequest(BaseModel):
+    region_name: str
+    parcel_local_id: int
+    anchor: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    seed: int = 1
+    density: str = "medium"
+    foundation_planting: bool = True
+    counts: dict[str, int] = Field(default_factory=dict)
+    instances: list[dict[str, Any]] = Field(default_factory=list)
+    confirm_change_parcel: bool = False
+
+
+@router.get("/private-scene/mine")
+def get_my_private_plant_scene(
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_private_plant_scenes_table(db)
+    row = db.execute(
+        text(
+            "SELECT region_name, parcel_local_id, anchor_json, seed, density, "
+            "foundation_planting, counts_json, instances_json, updated_at "
+            "FROM inrealm_private_plant_scenes WHERE avatar_uuid = :u"
+        ),
+        {"u": identity.avatar_uuid},
+    ).fetchone()
+    if not row:
+        return {"bound": False}
+    return {
+        "bound": True,
+        "avatar_uuid": identity.avatar_uuid,
+        "region_name": row[0],
+        "parcel_local_id": int(row[1]),
+        "anchor": json.loads(row[2] or "[0,0,0]"),
+        "seed": int(row[3] or 1),
+        "density": row[4] or "medium",
+        "foundation_planting": bool(row[5]),
+        "counts": json.loads(row[6] or "{}"),
+        "instances": json.loads(row[7] or "[]"),
+        "updated_at": row[8].isoformat() if row[8] else None,
+    }
+
+
+@router.post("/private-scene/rez")
+def rez_my_private_plant_scene(
+    payload: PrivatePlantSceneRezRequest,
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Each avatar can rez a Private Plant Pack Scene on at most 1 parcel (supports Change Parcel)."""
+    _ensure_private_plant_scenes_table(db)
+    reg = (payload.region_name or "").strip()
+    pid = int(payload.parcel_local_id)
+    if not reg or pid <= 0:
+        raise HTTPException(status_code=400, detail="Invalid region_name or parcel_local_id")
+    if len(payload.instances) > 600:
+        raise HTTPException(status_code=400, detail="Too many plant instances (max 600)")
+
+    existing = db.execute(
+        text("SELECT region_name, parcel_local_id FROM inrealm_private_plant_scenes WHERE avatar_uuid = :u"),
+        {"u": identity.avatar_uuid},
+    ).fetchone()
+    if existing:
+        old_reg, old_pid = str(existing[0]), int(existing[1])
+        if (old_reg != reg or old_pid != pid) and not payload.confirm_change_parcel:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "PRIVATE_PARCEL_ALREADY_BOUND",
+                    "bound_region": old_reg,
+                    "bound_parcel_id": old_pid,
+                    "message": f"Your Private Scene is already bound to {old_reg} #{old_pid}. Click Change Parcel to move it here.",
+                },
+            )
+
+    now = datetime.now(timezone.utc)
+    db.execute(
+        text(
+            """
+            INSERT INTO inrealm_private_plant_scenes
+                (avatar_uuid, avatar_name, region_name, parcel_local_id, anchor_json,
+                 seed, density, foundation_planting, counts_json, instances_json, updated_at)
+            VALUES
+                (:u, :uname, :reg, :pid, :anchor, :seed, :dens, :found, :counts, :insts, :now)
+            ON CONFLICT (avatar_uuid) DO UPDATE SET
+                avatar_name = EXCLUDED.avatar_name,
+                region_name = EXCLUDED.region_name,
+                parcel_local_id = EXCLUDED.parcel_local_id,
+                anchor_json = EXCLUDED.anchor_json,
+                seed = EXCLUDED.seed,
+                density = EXCLUDED.density,
+                foundation_planting = EXCLUDED.foundation_planting,
+                counts_json = EXCLUDED.counts_json,
+                instances_json = EXCLUDED.instances_json,
+                updated_at = EXCLUDED.updated_at
+            """
+        ),
+        {
+            "u": identity.avatar_uuid,
+            "uname": identity.username or "",
+            "reg": reg,
+            "pid": pid,
+            "anchor": json.dumps(payload.anchor[:3]),
+            "seed": int(payload.seed),
+            "dens": (payload.density or "medium")[:16],
+            "found": bool(payload.foundation_planting),
+            "counts": json.dumps(payload.counts),
+            "insts": json.dumps(payload.instances),
+            "now": now,
+        },
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "region_name": reg,
+        "parcel_local_id": pid,
+        "instance_count": len(payload.instances),
+    }
+
+
+@router.delete("/private-scene/mine")
+def clear_my_private_plant_scene(
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_private_plant_scenes_table(db)
+    db.execute(
+        text("DELETE FROM inrealm_private_plant_scenes WHERE avatar_uuid = :u"),
+        {"u": identity.avatar_uuid},
+    )
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/private-scene/parcel")
+def get_parcel_private_plant_scenes(
+    region_name: str,
+    parcel_local_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Publicly readable by ALL visitors entering this parcel (no paywall, no viewer limit)."""
+    _ensure_private_plant_scenes_table(db)
+    rows = db.execute(
+        text(
+            "SELECT avatar_uuid, avatar_name, anchor_json, seed, instances_json, updated_at "
+            "FROM inrealm_private_plant_scenes "
+            "WHERE region_name = :reg AND parcel_local_id = :pid "
+            "ORDER BY updated_at DESC"
+        ),
+        {"reg": (region_name or "").strip(), "pid": int(parcel_local_id)},
+    ).fetchall()
+    scenes = []
+    for r in rows:
+        try:
+            insts = json.loads(r[4] or "[]")
+        except Exception:
+            insts = []
+        if not insts:
+            continue
+        scenes.append(
+            {
+                "avatar_uuid": r[0],
+                "avatar_name": r[1] or "",
+                "anchor": json.loads(r[2] or "[0,0,0]"),
+                "seed": int(r[3] or 1),
+                "instances": insts,
+                "updated_at": r[5].isoformat() if r[5] else None,
+            }
+        )
+    return {
+        "region_name": (region_name or "").strip(),
+        "parcel_local_id": int(parcel_local_id),
+        "scenes": scenes,
+    }
+
+
 @router.get("/scenes")
 def list_rezzable_scenes(
     identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
