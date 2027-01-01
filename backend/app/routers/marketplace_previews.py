@@ -100,54 +100,100 @@ def _parse_marketplace_cards(page_html: str) -> list[dict[str, str]]:
     results: list[dict[str, str]] = []
     seen_urls: set[str] = set()
 
-    # Strategy 1: Split around product links (/p/... or /products/...)
-    card_pattern = re.compile(
-        r'<a[^>]+href=["\'](/(?:p|products)/[^"\'#?]+)["\'][^>]*>(.*?)</a>',
+    # Strategy 1: Modern SL Marketplace <article class="listing-card"> tiles
+    article_pattern = re.compile(
+        r'<article[^>]+class=["\'][^"\']*listing-card[^"\']*["\'][^>]*>(.*?)</article>',
         re.IGNORECASE | re.DOTALL,
     )
-    img_pattern = re.compile(
-        r'<img[^>]+(?:data-src|src)=["\'](https?://[^"\']+|//[^"\']+)["\'][^>]*>',
+    media_link_pattern = re.compile(
+        r'<a[^>]+class=["\'][^"\']*listing-card__media-link[^"\']*["\'][^>]*>',
         re.IGNORECASE,
     )
-    alt_pattern = re.compile(r'alt=["\']([^"\']+)["\']', re.IGNORECASE)
-    title_attr_pattern = re.compile(r'title=["\']([^"\']+)["\']', re.IGNORECASE)
+    href_pattern = re.compile(r'\bhref=["\']([^"\']+)["\']', re.IGNORECASE)
+    aria_pattern = re.compile(r'\baria-label=["\']([^"\']+)["\']', re.IGNORECASE)
+    title_h3_pattern = re.compile(
+        r'<h3[^>]+class=["\'][^"\']*listing-card__title[^"\']*["\'][^>]*>\s*<a[^>]*>(.*?)</a>',
+        re.IGNORECASE | re.DOTALL,
+    )
+    card_img_pattern = re.compile(
+        r'<img[^>]+class=["\'][^"\']*listing-card__image[^"\']*["\'][^>]*\ssrc=["\'](https?://[^"\']+|//[^"\']+)["\']',
+        re.IGNORECASE,
+    )
+    generic_src_pattern = re.compile(
+        r'<img[^>]+(?:data-src|\ssrc)=["\'](https?://[^"\']+|//[^"\']+)["\']',
+        re.IGNORECASE,
+    )
 
-    for m in card_pattern.finditer(page_html):
-        rel_url = m.group(1)
-        inner = m.group(2)
-        if "/reviews" in rel_url or "/wish_list" in rel_url or "/edit" in rel_url:
-            continue
-        full_url = urljoin(MARKETPLACE_BASE, rel_url)
-        img_m = img_pattern.search(inner)
-        if not img_m:
-            # Look slightly forward/backward inside the same tile block
-            start = max(0, m.start() - 400)
-            end = min(len(page_html), m.end() + 400)
-            nearby = page_html[start:end]
-            img_m = img_pattern.search(nearby)
+    for art_m in article_pattern.finditer(page_html):
+        block = art_m.group(1)
+        img_m = card_img_pattern.search(block) or generic_src_pattern.search(block)
         if not img_m:
             continue
         img_url = html_lib.unescape(img_m.group(1).strip())
         if img_url.startswith("//"):
             img_url = "https:" + img_url
-        if "placeholder" in img_url.lower() or "avatar" in img_url.lower() or "logo" in img_url.lower():
+        low_img = img_url.lower()
+        if "noimage" in low_img or "placeholder" in low_img or "empty.svg" in low_img or "filled.svg" in low_img:
             continue
 
+        rel_url = ""
         title = ""
-        alt_m = alt_pattern.search(inner)
-        if alt_m:
-            title = html_lib.unescape(alt_m.group(1).strip())
-        if not title:
-            t_m = title_attr_pattern.search(m.group(0))
-            if t_m:
-                title = html_lib.unescape(t_m.group(1).strip())
-        if not title:
-            stripped = re.sub(r"<[^>]+>", " ", inner)
-            title = html_lib.unescape(re.sub(r"\s+", " ", stripped).strip())
+        ml_m = media_link_pattern.search(block)
+        if ml_m:
+            tag = ml_m.group(0)
+            hm = href_pattern.search(tag)
+            if hm:
+                rel_url = hm.group(1)
+            am = aria_pattern.search(tag)
+            if am:
+                title = html_lib.unescape(am.group(1).strip())
 
-        if full_url in seen_urls and not title:
+        if not title:
+            tm = title_h3_pattern.search(block)
+            if tm:
+                stripped = re.sub(r"<[^>]+>", " ", tm.group(1))
+                title = html_lib.unescape(re.sub(r"\s+", " ", stripped).strip())
+
+        full_url = urljoin(MARKETPLACE_BASE, rel_url) if rel_url else ""
+        if full_url and full_url in seen_urls:
+            continue
+        if full_url:
+            seen_urls.add(full_url)
+        results.append(
+            {
+                "product_title": title[:240],
+                "product_url": full_url[:500],
+                "preview_url": img_url[:1000],
+            }
+        )
+        if len(results) >= 24:
+            return results
+
+    # Strategy 2: Fallback for older /s/, /p/, or /products/ links
+    card_pattern = re.compile(
+        r'<a[^>]+href=["\'](/(?:s|p|products)/[^"\'#?]+)["\'][^>]*>(.*?)</a>',
+        re.IGNORECASE | re.DOTALL,
+    )
+    alt_pattern = re.compile(r'alt=["\']([^"\']+)["\']', re.IGNORECASE)
+    for m in card_pattern.finditer(page_html):
+        rel_url = m.group(1)
+        if "/search" in rel_url or "/reviews" in rel_url or "/wish_list" in rel_url:
+            continue
+        inner = m.group(2)
+        img_m = generic_src_pattern.search(inner)
+        if not img_m:
+            continue
+        img_url = html_lib.unescape(img_m.group(1).strip())
+        if img_url.startswith("//"):
+            img_url = "https:" + img_url
+        if "noimage" in img_url.lower() or "placeholder" in img_url.lower():
+            continue
+        full_url = urljoin(MARKETPLACE_BASE, rel_url)
+        if full_url in seen_urls:
             continue
         seen_urls.add(full_url)
+        am = alt_pattern.search(inner)
+        title = html_lib.unescape(am.group(1).strip()) if am else ""
         results.append(
             {
                 "product_title": title[:240],
@@ -289,6 +335,7 @@ class PreviewItemInput(BaseModel):
 
 class ResolvePreviewsRequest(BaseModel):
     items: list[PreviewItemInput] = Field(default_factory=list, max_length=15000)
+    force_refresh: bool = False
 
 
 class BindPreviewRequest(BaseModel):
@@ -352,6 +399,9 @@ def resolve_previews(payload: ResolvePreviewsRequest, db: Session = Depends(get_
         if hit is None:
             miss_keys.append(k)
         elif hit["source"] == "miss" and not hit["preview_url"]:
+            if payload.force_refresh:
+                miss_keys.append(k)
+                continue
             ts = hit.get("updated_at")
             if isinstance(ts, str):
                 try:
