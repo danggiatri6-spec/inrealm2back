@@ -54,9 +54,7 @@ def _is_generic_item_name(name: str) -> bool:
         return True
     if _NEW_DEFAULT_RE.match(cleaned):
         return True
-    # Strip trailing numbers like "Object 1", "Platform 2"
-    base = re.sub(r"\s+\d+$", "", cleaned).strip()
-    if base in _GENERIC_EXACT:
+    if cleaned in _GENERIC_EXACT:
         return True
     return False
 
