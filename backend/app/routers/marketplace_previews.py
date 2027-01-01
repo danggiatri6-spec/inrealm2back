@@ -225,7 +225,7 @@ def _score_candidate(query_key: str, query_tokens: set[str], candidate_title: st
 
 
 def _search_marketplace_once(client: httpx.Client, query_name: str, creator_name: str) -> tuple[dict[str, str] | None, bool]:
-    """Perform one polite HTTP GET search against SL Marketplace.
+    """Perform polite HTTP GET search against SL Marketplace with fallback to shorter keywords.
 
     Returns (best_match_or_None, was_blocked_by_anti_bot).
     """
@@ -233,40 +233,45 @@ def _search_marketplace_once(client: httpx.Client, query_name: str, creator_name
     if len(cleaned) < 2:
         return None, False
 
-    keywords = cleaned
-    if creator_name and creator_name.lower() not in cleaned.lower() and len(cleaned) < 24:
-        keywords = f"{cleaned} {creator_name.strip()}"
+    words = _WORD_RE.findall(cleaned)
+    attempts = [cleaned]
+    if len(words) > 3:
+        attempts.append(" ".join(words[:3]))
+    if len(words) > 2:
+        attempts.append(" ".join(words[:2]))
 
-    url = f"{MARKETPLACE_BASE}/products/search?search[keywords]={quote_plus(keywords)}"
-    try:
-        resp = client.get(
-            url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (compatible; InRealmInventoryPreview/1.0)",
-                "Accept": "text/html,application/xhtml+xml",
-                "Accept-Language": "en-US,en;q=0.9",
-            },
-        )
-    except Exception as exc:
-        logger.debug("Marketplace preview search request failed for %r: %s", cleaned, exc)
-        return None, False
+    for kw in attempts:
+        url = f"{MARKETPLACE_BASE}/products/search?search[keywords]={quote_plus(kw)}"
+        try:
+            resp = client.get(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (compatible; InRealmInventoryPreview/1.0)",
+                    "Accept": "text/html,application/xhtml+xml",
+                    "Accept-Language": "en-US,en;q=0.9",
+                },
+            )
+        except Exception as exc:
+            logger.debug("Marketplace preview search request failed for %r: %s", kw, exc)
+            return None, False
 
-    if _looks_like_challenge(resp.text or "", resp.status_code):
-        logger.info("Marketplace search paused: status=%s or challenge detected", resp.status_code)
-        return None, True
+        if _looks_like_challenge(resp.text or "", resp.status_code):
+            logger.info("Marketplace search paused: status=%s or challenge detected", resp.status_code)
+            return None, True
 
-    if resp.status_code != 200 or not resp.text:
-        return None, False
+        if resp.status_code != 200 or not resp.text:
+            continue
 
-    candidates = _parse_marketplace_cards(resp.text)
-    if not candidates:
-        return None, False
+        candidates = _parse_marketplace_cards(resp.text)
+        if not candidates:
+            continue
 
-    q_key = _normalize_cache_key(cleaned)
-    q_tokens = set(_WORD_RE.findall(q_key))
-    best = max(candidates, key=lambda c: _score_candidate(q_key, q_tokens, c["product_title"]))
-    # User explicitly requested lenient matching ("不要怕弄错版本"): accept top result as long as image exists.
-    return best, False
+        q_key = _normalize_cache_key(cleaned)
+        q_tokens = set(_WORD_RE.findall(q_key))
+        best = max(candidates, key=lambda c: _score_candidate(q_key, q_tokens, c["product_title"]))
+        return best, False
+
+    return None, False
 
 
 def _upsert_cache_row(
