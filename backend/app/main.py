@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from .config import CORS_ALLOWED_ORIGINS, PUBLIC_VIEWER_BASE_URL, REDIS_URL
 from .database import engine, init_db
-from .routers import deployments, gateways, owners, packs, preview, scenes, sl, inrealm, streams, viewer_sessions
+from .routers import deployments, gateways, marketplace_previews, owners, packs, preview, scenes, sl, inrealm, streams, viewer_sessions
 from .schemas import ErrorBody, ErrorEnvelope
 from .services.rate_limit import _get_redis
 from .services.digest_lock import DigestLockUnavailable
@@ -279,6 +279,7 @@ app.include_router(packs.router)
 app.include_router(deployments.router)
 app.include_router(streams.router)
 app.include_router(viewer_sessions.router)
+app.include_router(marketplace_previews.router)
 
 
 

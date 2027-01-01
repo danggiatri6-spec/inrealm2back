@@ -1,0 +1,458 @@
+"""Server-side SL Marketplace preview image cache and name-matching resolver."""
+from __future__ import annotations
+
+import html as html_lib
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from urllib.parse import quote_plus, urljoin
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/previews", tags=["marketplace-previews"])
+
+MARKETPLACE_BASE = "https://marketplace.secondlife.com"
+MAX_LIVE_LOOKUPS_PER_REQUEST = 8
+NEGATIVE_CACHE_TTL_DAYS = 7
+REQUEST_TIMEOUT_SECONDS = 4.5
+
+_CHALLENGE_MARKERS = (
+    "cf-browser-verification",
+    "cf-challenge",
+    "challenge-platform",
+    "attention required! | cloudflare",
+    "just a moment...",
+    "recaptcha",
+    "hcaptcha",
+    "verify you are human",
+)
+
+_NOISE_PATTERNS = re.compile(
+    r"(\(\s*(copy|no\s*mod|no\s*copy|no\s*trans|add\s*me|wear\s*me|unpack|boxed|box|demo|gift|group\s*gift|\d+)\s*\)"
+    r"|\[\s*(boxed|box|unpack|add\s*me|wear\s*me|demo|gift)\s*\])",
+    re.IGNORECASE,
+)
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _ensure_previews_table(db: Session) -> None:
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS marketplace_item_previews (
+                cache_key VARCHAR(256) PRIMARY KEY,
+                raw_name VARCHAR(256) NOT NULL DEFAULT '',
+                creator_name VARCHAR(128) NOT NULL DEFAULT '',
+                preview_url TEXT NOT NULL DEFAULT '',
+                product_title VARCHAR(256) NOT NULL DEFAULT '',
+                product_url TEXT NOT NULL DEFAULT '',
+                source VARCHAR(32) NOT NULL DEFAULT 'miss',
+                updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+            )
+            """
+        )
+    )
+    db.commit()
+
+
+def _clean_search_name(name: str) -> str:
+    s = (name or "").strip()
+    if not s:
+        return ""
+    s = _NOISE_PATTERNS.sub(" ", s)
+    s = re.sub(r"[_]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip(" -–—|/.,:")
+    return s[:160]
+
+
+def _normalize_cache_key(name: str) -> str:
+    cleaned = _clean_search_name(name).lower()
+    if not cleaned:
+        cleaned = (name or "").strip().lower()
+    tokens = _WORD_RE.findall(cleaned)
+    if tokens:
+        return " ".join(tokens)[:240]
+    return cleaned[:240]
+
+
+def _looks_like_challenge(body: str, status_code: int) -> bool:
+    if status_code in (403, 429, 503):
+        return True
+    low = body[:8192].lower()
+    return any(marker in low for marker in _CHALLENGE_MARKERS)
+
+
+def _parse_marketplace_cards(page_html: str) -> list[dict[str, str]]:
+    """Extract candidate (title, product_url, preview_url) tuples from Marketplace search HTML."""
+    results: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+
+    # Strategy 1: Split around product links (/p/... or /products/...)
+    card_pattern = re.compile(
+        r'<a[^>]+href=["\'](/(?:p|products)/[^"\'#?]+)["\'][^>]*>(.*?)</a>',
+        re.IGNORECASE | re.DOTALL,
+    )
+    img_pattern = re.compile(
+        r'<img[^>]+(?:data-src|src)=["\'](https?://[^"\']+|//[^"\']+)["\'][^>]*>',
+        re.IGNORECASE,
+    )
+    alt_pattern = re.compile(r'alt=["\']([^"\']+)["\']', re.IGNORECASE)
+    title_attr_pattern = re.compile(r'title=["\']([^"\']+)["\']', re.IGNORECASE)
+
+    for m in card_pattern.finditer(page_html):
+        rel_url = m.group(1)
+        inner = m.group(2)
+        if "/reviews" in rel_url or "/wish_list" in rel_url or "/edit" in rel_url:
+            continue
+        full_url = urljoin(MARKETPLACE_BASE, rel_url)
+        img_m = img_pattern.search(inner)
+        if not img_m:
+            # Look slightly forward/backward inside the same tile block
+            start = max(0, m.start() - 400)
+            end = min(len(page_html), m.end() + 400)
+            nearby = page_html[start:end]
+            img_m = img_pattern.search(nearby)
+        if not img_m:
+            continue
+        img_url = html_lib.unescape(img_m.group(1).strip())
+        if img_url.startswith("//"):
+            img_url = "https:" + img_url
+        if "placeholder" in img_url.lower() or "avatar" in img_url.lower() or "logo" in img_url.lower():
+            continue
+
+        title = ""
+        alt_m = alt_pattern.search(inner)
+        if alt_m:
+            title = html_lib.unescape(alt_m.group(1).strip())
+        if not title:
+            t_m = title_attr_pattern.search(m.group(0))
+            if t_m:
+                title = html_lib.unescape(t_m.group(1).strip())
+        if not title:
+            stripped = re.sub(r"<[^>]+>", " ", inner)
+            title = html_lib.unescape(re.sub(r"\s+", " ", stripped).strip())
+
+        if full_url in seen_urls and not title:
+            continue
+        seen_urls.add(full_url)
+        results.append(
+            {
+                "product_title": title[:240],
+                "product_url": full_url[:500],
+                "preview_url": img_url[:1000],
+            }
+        )
+        if len(results) >= 24:
+            break
+
+    return results
+
+
+def _score_candidate(query_key: str, query_tokens: set[str], candidate_title: str) -> float:
+    cand_key = _normalize_cache_key(candidate_title)
+    if not cand_key or not query_key:
+        return 0.1
+    if cand_key == query_key:
+        return 10.0
+    score = 0.0
+    if query_key in cand_key or cand_key in query_key:
+        score += 3.0
+    cand_tokens = set(_WORD_RE.findall(cand_key))
+    if query_tokens and cand_tokens:
+        overlap = len(query_tokens & cand_tokens)
+        score += (overlap / len(query_tokens)) * 4.0
+        score += (overlap / max(len(cand_tokens), 1)) * 1.5
+    return score
+
+
+def _search_marketplace_once(client: httpx.Client, query_name: str, creator_name: str) -> tuple[dict[str, str] | None, bool]:
+    """Perform one polite HTTP GET search against SL Marketplace.
+
+    Returns (best_match_or_None, was_blocked_by_anti_bot).
+    """
+    cleaned = _clean_search_name(query_name)
+    if len(cleaned) < 2:
+        return None, False
+
+    keywords = cleaned
+    if creator_name and creator_name.lower() not in cleaned.lower() and len(cleaned) < 24:
+        keywords = f"{cleaned} {creator_name.strip()}"
+
+    url = f"{MARKETPLACE_BASE}/products/search?search[keywords]={quote_plus(keywords)}"
+    try:
+        resp = client.get(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; InRealmInventoryPreview/1.0)",
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+    except Exception as exc:
+        logger.debug("Marketplace preview search request failed for %r: %s", cleaned, exc)
+        return None, False
+
+    if _looks_like_challenge(resp.text or "", resp.status_code):
+        logger.info("Marketplace search paused: status=%s or challenge detected", resp.status_code)
+        return None, True
+
+    if resp.status_code != 200 or not resp.text:
+        return None, False
+
+    candidates = _parse_marketplace_cards(resp.text)
+    if not candidates:
+        return None, False
+
+    q_key = _normalize_cache_key(cleaned)
+    q_tokens = set(_WORD_RE.findall(q_key))
+    best = max(candidates, key=lambda c: _score_candidate(q_key, q_tokens, c["product_title"]))
+    # User explicitly requested lenient matching ("不要怕弄错版本"): accept top result as long as image exists.
+    return best, False
+
+
+def _upsert_cache_row(
+    db: Session,
+    *,
+    cache_key: str,
+    raw_name: str,
+    creator_name: str,
+    preview_url: str,
+    product_title: str,
+    product_url: str,
+    source: str,
+) -> None:
+    now = _utcnow()
+    dialect = db.bind.dialect.name if db.bind is not None else "sqlite"
+    params = {
+        "k": cache_key[:256],
+        "rn": (raw_name or "")[:256],
+        "cn": (creator_name or "")[:128],
+        "pu": (preview_url or ""),
+        "pt": (product_title or "")[:256],
+        "pl": (product_url or ""),
+        "src": source[:32],
+        "ts": now,
+    }
+    if dialect == "postgresql":
+        db.execute(
+            text(
+                """
+                INSERT INTO marketplace_item_previews
+                    (cache_key, raw_name, creator_name, preview_url, product_title, product_url, source, updated_at)
+                VALUES (:k, :rn, :cn, :pu, :pt, :pl, :src, :ts)
+                ON CONFLICT (cache_key) DO UPDATE SET
+                    raw_name = EXCLUDED.raw_name,
+                    creator_name = EXCLUDED.creator_name,
+                    preview_url = EXCLUDED.preview_url,
+                    product_title = EXCLUDED.product_title,
+                    product_url = EXCLUDED.product_url,
+                    source = EXCLUDED.source,
+                    updated_at = EXCLUDED.updated_at
+                """
+            ),
+            params,
+        )
+    else:
+        db.execute(
+            text(
+                """
+                INSERT OR REPLACE INTO marketplace_item_previews
+                    (cache_key, raw_name, creator_name, preview_url, product_title, product_url, source, updated_at)
+                VALUES (:k, :rn, :cn, :pu, :pt, :pl, :src, :ts)
+                """
+            ),
+            params,
+        )
+    db.commit()
+
+
+class PreviewItemInput(BaseModel):
+    item_uuid: str
+    asset_uuid: str = ""
+    creator_uuid: str = ""
+    creator_name: str = ""
+    name: str = ""
+
+
+class ResolvePreviewsRequest(BaseModel):
+    items: list[PreviewItemInput] = Field(default_factory=list, max_length=15000)
+
+
+class BindPreviewRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    preview_url: str = Field(min_length=8, max_length=2000)
+    creator_name: str = ""
+    product_title: str = ""
+    product_url: str = ""
+
+
+@router.post("/resolve")
+def resolve_previews(payload: ResolvePreviewsRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Return cached Marketplace preview URLs keyed by item_uuid.
+
+    For cache misses, performs up to MAX_LIVE_LOOKUPS_PER_REQUEST polite Marketplace
+    searches, matches by product name, and persists the result for all users.
+    """
+    _ensure_previews_table(db)
+    if not payload.items:
+        return {}
+
+    key_to_items: dict[str, list[PreviewItemInput]] = {}
+    for item in payload.items:
+        k = _normalize_cache_key(item.name)
+        if not k:
+            continue
+        key_to_items.setdefault(k, []).append(item)
+
+    if not key_to_items:
+        return {}
+
+    # 1. Batch lookup from persistent DB cache
+    cached: dict[str, dict[str, Any]] = {}
+    all_keys = list(key_to_items.keys())
+    chunk_size = 400
+    for i in range(0, len(all_keys), chunk_size):
+        chunk = all_keys[i : i + chunk_size]
+        placeholders = ", ".join(f":k{j}" for j in range(len(chunk)))
+        params = {f"k{j}": key for j, key in enumerate(chunk)}
+        rows = db.execute(
+            text(
+                f"SELECT cache_key, preview_url, product_title, product_url, source, updated_at "
+                f"FROM marketplace_item_previews WHERE cache_key IN ({placeholders})"
+            ),
+            params,
+        ).fetchall()
+        for r in rows:
+            cached[r[0]] = {
+                "preview_url": r[1] or "",
+                "product_title": r[2] or "",
+                "product_url": r[3] or "",
+                "source": r[4] or "miss",
+                "updated_at": r[5],
+            }
+
+    # 2. Identify cache misses eligible for live search
+    cutoff = _utcnow() - timedelta(days=NEGATIVE_CACHE_TTL_DAYS)
+    miss_keys: list[str] = []
+    for k in all_keys:
+        hit = cached.get(k)
+        if hit is None:
+            miss_keys.append(k)
+        elif hit["source"] == "miss" and not hit["preview_url"]:
+            ts = hit.get("updated_at")
+            if isinstance(ts, str):
+                try:
+                    ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                except ValueError:
+                    ts = None
+            if ts is not None:
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+                if ts < cutoff:
+                    miss_keys.append(k)
+
+    # 3. Polite live lookups (capped per request; stops immediately if blocked/challenged)
+    if miss_keys:
+        lookup_slice = miss_keys[:MAX_LIVE_LOOKUPS_PER_REQUEST]
+        with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True) as client:
+            for k in lookup_slice:
+                sample_item = key_to_items[k][0]
+                match, blocked = _search_marketplace_once(client, sample_item.name, sample_item.creator_name)
+                if blocked:
+                    # Do not retry or bypass anti-bot/CAPTCHA gates; return what we have.
+                    break
+                if match and match.get("preview_url"):
+                    _upsert_cache_row(
+                        db,
+                        cache_key=k,
+                        raw_name=sample_item.name,
+                        creator_name=sample_item.creator_name,
+                        preview_url=match["preview_url"],
+                        product_title=match.get("product_title", ""),
+                        product_url=match.get("product_url", ""),
+                        source="marketplace",
+                    )
+                    cached[k] = {
+                        "preview_url": match["preview_url"],
+                        "product_title": match.get("product_title", ""),
+                        "product_url": match.get("product_url", ""),
+                        "source": "marketplace",
+                    }
+                else:
+                    _upsert_cache_row(
+                        db,
+                        cache_key=k,
+                        raw_name=sample_item.name,
+                        creator_name=sample_item.creator_name,
+                        preview_url="",
+                        product_title="",
+                        product_url="",
+                        source="miss",
+                    )
+                    cached[k] = {
+                        "preview_url": "",
+                        "product_title": "",
+                        "product_url": "",
+                        "source": "miss",
+                    }
+
+    # 4. Map back to item_uuid for hits only
+    out: dict[str, dict[str, str]] = {}
+    for k, items in key_to_items.items():
+        hit = cached.get(k)
+        if not hit or not hit.get("preview_url"):
+            continue
+        entry = {
+            "preview_url": hit["preview_url"],
+            "product_title": hit.get("product_title", ""),
+            "product_url": hit.get("product_url", ""),
+            "source": hit.get("source", "marketplace"),
+        }
+        for it in items:
+            out[it.item_uuid] = entry
+    return out
+
+
+@router.post("/bind")
+def bind_preview(payload: BindPreviewRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Manually bind/override a preview image URL for a product name (shared across all users)."""
+    _ensure_previews_table(db)
+    url = payload.preview_url.strip()
+    if not (url.startswith("https://") or url.startswith("http://")):
+        raise HTTPException(status_code=400, detail="preview_url must start with http:// or https://")
+    k = _normalize_cache_key(payload.name)
+    if not k:
+        raise HTTPException(status_code=400, detail="Invalid item name")
+    _upsert_cache_row(
+        db,
+        cache_key=k,
+        raw_name=payload.name.strip(),
+        creator_name=payload.creator_name.strip(),
+        preview_url=url,
+        product_title=(payload.product_title or payload.name).strip(),
+        product_url=payload.product_url.strip(),
+        source="manual",
+    )
+    return {"ok": True, "cache_key": k, "preview_url": url}
+
+
+@router.get("/stats")
+def preview_stats(db: Session = Depends(get_db)) -> dict[str, int]:
+    _ensure_previews_table(db)
+    total = db.execute(text("SELECT COUNT(*) FROM marketplace_item_previews")).scalar() or 0
+    hits = db.execute(text("SELECT COUNT(*) FROM marketplace_item_previews WHERE preview_url <> ''")).scalar() or 0
+    manual = db.execute(text("SELECT COUNT(*) FROM marketplace_item_previews WHERE source = 'manual'")).scalar() or 0
+    return {"total": int(total), "hits": int(hits), "manual": int(manual)}
