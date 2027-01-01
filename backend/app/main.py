@@ -254,6 +254,7 @@ def _add_openapi_error_descriptions() -> None:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ALLOWED_ORIGINS,
+    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
     # Viewer uses explicit API headers, not cross-origin cookies.
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
