@@ -36,6 +36,7 @@ _CHALLENGE_MARKERS = (
     "verify you are human",
 )
 
+_DEMO_RE = re.compile(r"(^|[\s_\-\[\(\{])demo([\s_\-\]\)\}]|$)", re.IGNORECASE)
 _NOISE_PATTERNS = re.compile(
     r"(\(\s*(copy|no\s*mod|no\s*copy|no\s*trans|add\s*me|wear\s*me|unpack|boxed|box|demo|gift|group\s*gift|\d+)\s*\)"
     r"|\[\s*(boxed|box|unpack|add\s*me|wear\s*me|demo|gift)\s*\])",
@@ -412,6 +413,9 @@ def resolve_previews(payload: ResolvePreviewsRequest, db: Session = Depends(get_
 
     key_to_items: dict[str, list[PreviewItemInput]] = {}
     for item in payload.items:
+        # Server-side rule: never search or cache previews for DEMO items
+        if _DEMO_RE.search(item.name or ""):
+            continue
         k = _normalize_cache_key(item.name)
         if not k:
             continue
