@@ -36,6 +36,36 @@ _CHALLENGE_MARKERS = (
     "verify you are human",
 )
 
+_GENERIC_EXACT = {
+    "object", "objects", "platform", "box", "prim", "cube", "cylinder", "sphere",
+    "cone", "torus", "tube", "ring", "floor", "wall", "roof", "ground", "terrain",
+    "road", "path", "bridge", "door", "window", "stairs", "table", "chair", "sofa",
+    "bed", "lamp", "light", "tree", "bush", "grass", "plant", "rock", "stone",
+    "water", "test", "temp", "tmp", "backup", "copy", "untitled", "default",
+    "none", "empty", "placeholder", "sample", "alpha", "shape", "skin", "hair",
+    "eyes", "eyebrows", "bald", "hairbase", "shirt", "pants", "jacket", "skirt",
+    "dress", "shoes", "socks", "gloves", "undershirt", "underpants", "tattoo",
+    "physics", "universal", "outfit", "body", "head", "hud", "ao", "pose",
+}
+_NEW_DEFAULT_RE = re.compile(
+    r"^new\s+(object|shirt|pants|jacket|skirt|dress|shoes|socks|gloves|skin|shape|hair|eyes|eyebrows|alpha|tattoo|physics|undershirt|underpants|universal|script|notecard|gesture|landmark|sound|texture|animation|body\s*part|clothing)(\s+\d+)?$",
+    re.IGNORECASE,
+)
+
+
+def _is_generic_item_name(name: str) -> bool:
+    cleaned = _clean_search_name(name).lower()
+    if not cleaned or len(cleaned) < 3:
+        return True
+    if _NEW_DEFAULT_RE.match(cleaned):
+        return True
+    # Strip trailing numbers like "Object 1", "Platform 2"
+    base = re.sub(r"\s+\d+$", "", cleaned).strip()
+    if base in _GENERIC_EXACT:
+        return True
+    return False
+
+
 _DEMO_RE = re.compile(r"(^|[\s_\-\[\(\{])demo([\s_\-\]\)\}]|$)", re.IGNORECASE)
 _NOISE_PATTERNS = re.compile(
     r"(\(\s*(copy|no\s*mod|no\s*copy|no\s*trans|add\s*me|wear\s*me|unpack|boxed|box|demo|gift|group\s*gift|\d+)\s*\)"
@@ -413,8 +443,8 @@ def resolve_previews(payload: ResolvePreviewsRequest, db: Session = Depends(get_
 
     key_to_items: dict[str, list[PreviewItemInput]] = {}
     for item in payload.items:
-        # Server-side rule: never search or cache previews for DEMO items
-        if _DEMO_RE.search(item.name or ""):
+        # Server-side rule: never search or cache previews for DEMO or generic SL default items
+        if _DEMO_RE.search(item.name or "") or _is_generic_item_name(item.name or ""):
             continue
         k = _normalize_cache_key(item.name)
         if not k:
