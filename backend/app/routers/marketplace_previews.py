@@ -39,13 +39,8 @@ _CHALLENGE_MARKERS = (
 _GENERIC_EXACT = {
     "object", "objects", "platform", "box", "prim", "cube", "cylinder", "sphere",
     "cone", "torus", "tube", "ring", "floor", "wall", "roof", "ground", "terrain",
-    "road", "path", "bridge", "door", "window", "stairs", "table", "chair", "sofa",
-    "bed", "lamp", "light", "tree", "bush", "grass", "plant", "rock", "stone",
-    "water", "test", "temp", "tmp", "backup", "copy", "untitled", "default",
-    "none", "empty", "placeholder", "sample", "alpha", "shape", "skin", "hair",
-    "eyes", "eyebrows", "bald", "hairbase", "shirt", "pants", "jacket", "skirt",
-    "dress", "shoes", "socks", "gloves", "undershirt", "underpants", "tattoo",
-    "physics", "universal", "outfit", "body", "head", "hud", "ao", "pose",
+    "test", "temp", "tmp", "backup", "copy", "untitled", "default",
+    "none", "empty", "placeholder", "sample",
 }
 _NEW_DEFAULT_RE = re.compile(
     r"^new\s+(object|shirt|pants|jacket|skirt|dress|shoes|socks|gloves|skin|shape|hair|eyes|eyebrows|alpha|tattoo|physics|undershirt|underpants|universal|script|notecard|gesture|landmark|sound|texture|animation|body\s*part|clothing)(\s+\d+)?$",
