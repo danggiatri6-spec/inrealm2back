@@ -224,21 +224,54 @@ def _score_candidate(query_key: str, query_tokens: set[str], candidate_title: st
     return score
 
 
+_BRAND_TAG_RE = re.compile(r"\[([^\]]{2,24})\]|\{([^}]{2,24})\}")
+_STOP_WORDS = {
+    "demo", "the", "and", "for", "with", "pack", "hud", "box", "boxed",
+    "unpacked", "unpack", "add", "wear", "copy", "mod", "trans", "no",
+    "full", "free", "gift", "group", "v1", "v2", "v3", "v4", "v5",
+    "skin", "hair", "dress", "top", "pants", "shoes", "shape", "eyes",
+    "mesh", "bento", "maitreya", "legacy", "reborn", "lelutka", "genus",
+    "fatpack", "color", "black", "white", "red", "blue", "pink", "dark", "light",
+}
+
+
+def _extract_brand_tag(name: str) -> str:
+    m = _BRAND_TAG_RE.search(name or "")
+    if not m:
+        return ""
+    raw = (m.group(1) or m.group(2) or "").strip().lower()
+    tokens = _WORD_RE.findall(raw)
+    if not tokens:
+        return ""
+    joined = "".join(tokens)
+    if joined in _STOP_WORDS or len(joined) < 2:
+        return ""
+    return joined
+
+
 def _search_marketplace_once(client: httpx.Client, query_name: str, creator_name: str) -> tuple[dict[str, str] | None, bool]:
-    """Perform polite HTTP GET search against SL Marketplace with fallback to shorter keywords.
+    """Perform polite HTTP GET search against SL Marketplace with strict title-match verification.
 
     Returns (best_match_or_None, was_blocked_by_anti_bot).
     """
     cleaned = _clean_search_name(query_name)
-    if len(cleaned) < 2:
+    if len(cleaned) < 3:
         return None, False
 
-    words = _WORD_RE.findall(cleaned)
+    brand = _extract_brand_tag(query_name)
+    words = [w for w in _WORD_RE.findall(cleaned.lower()) if len(w) >= 2]
+    distinctive = [w for w in words if w not in _STOP_WORDS]
+    if not distinctive and not brand:
+        return None, False
+
     attempts = [cleaned]
+    if len(words) > 4:
+        attempts.append(" ".join(words[:4]))
     if len(words) > 3:
         attempts.append(" ".join(words[:3]))
-    if len(words) > 2:
-        attempts.append(" ".join(words[:2]))
+
+    q_key = _normalize_cache_key(cleaned)
+    q_tokens = set(distinctive) if distinctive else set(words)
 
     for kw in attempts:
         url = f"{MARKETPLACE_BASE}/products/search?search[keywords]={quote_plus(kw)}"
@@ -266,10 +299,25 @@ def _search_marketplace_once(client: httpx.Client, query_name: str, creator_name
         if not candidates:
             continue
 
-        q_key = _normalize_cache_key(cleaned)
-        q_tokens = set(_WORD_RE.findall(q_key))
-        best = max(candidates, key=lambda c: _score_candidate(q_key, q_tokens, c["product_title"]))
-        return best, False
+        # Filter candidates: if item has a [Brand] tag, prefer/require brand match (collapsed alphanumeric)
+        scored: list[tuple[float, dict[str, str]]] = []
+        for c in candidates:
+            title_low = (c.get("product_title") or "").lower()
+            title_compact = "".join(_WORD_RE.findall(title_low))
+            if brand and brand not in title_compact:
+                continue
+            sc = _score_candidate(q_key, q_tokens, c["product_title"])
+            scored.append((sc, c))
+
+        if not scored:
+            continue
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        best_score, best = scored[0]
+        # Reject weak/unrelated results so wrong thumbnails are never saved to DB
+        min_required = 2.6 if brand else 3.8
+        if best_score >= min_required:
+            return best, False
 
     return None, False
 
@@ -502,6 +550,18 @@ def bind_preview(payload: BindPreviewRequest, db: Session = Depends(get_db)) -> 
         source="manual",
     )
     return {"ok": True, "cache_key": k, "preview_url": url}
+
+
+@router.post("/clear-auto")
+def clear_auto_previews(db: Session = Depends(get_db)) -> dict[str, int]:
+    """Delete auto-fetched Marketplace cache entries so stricter matching can re-populate cleanly.
+
+    Preserves all manually bound previews (source = 'manual').
+    """
+    _ensure_previews_table(db)
+    res = db.execute(text("DELETE FROM marketplace_item_previews WHERE source <> 'manual'"))
+    db.commit()
+    return {"deleted": int(res.rowcount or 0)}
 
 
 @router.get("/stats")
