@@ -2439,6 +2439,7 @@ class SaveScenePlacementRequest(BaseModel):
     rotation_yaw_deg: float | None = None
     audio_stream_url: str | None = Field(default=None, max_length=1024)
     env_settings: dict[str, Any] | None = None
+    keep_model_ids: list[str] | None = None
 
 @router.post("/scenes/{scene_id}/placement")
 def save_scene_placement_and_env(
@@ -2502,7 +2503,7 @@ def save_scene_placement_and_env(
         updated_binding = binding
 
     has_pos_update = any(v is not None for v in (body.anchor_x, body.anchor_y, body.anchor_z, body.rotation_yaw_deg))
-    if (has_pos_update or body.env_settings is not None or body.audio_stream_url is not None) and scene.current_revision >= 1:
+    if (has_pos_update or body.env_settings is not None or body.audio_stream_url is not None or body.keep_model_ids is not None) and scene.current_revision >= 1:
         rev = (
             db.query(SceneRevision)
             .filter(
@@ -2524,6 +2525,12 @@ def save_scene_placement_and_env(
                 manifest["env_settings"] = body.env_settings
             if body.audio_stream_url is not None:
                 manifest["audio_stream_url"] = body.audio_stream_url
+            if body.keep_model_ids is not None and isinstance(manifest.get("content"), dict) and isinstance(manifest["content"].get("models"), list):
+                keep_set = {str(mid) for mid in body.keep_model_ids if mid}
+                manifest["content"]["models"] = [
+                    m for m in manifest["content"]["models"]
+                    if isinstance(m, dict) and str(m.get("id") or "") in keep_set
+                ]
             rev.manifest_json = json.dumps(manifest, ensure_ascii=False)
 
     db.commit()
@@ -4327,6 +4334,16 @@ def owner_export_scene_zip(
 
     assets = db.query(RevisionAsset).filter(RevisionAsset.revision_id == rev.id).all()
 
+    # Build set of referenced GLB paths from manifest.content.models so deleted models are omitted from ZIP
+    referenced_glbs: set[str] | None = None
+    if isinstance(manifest.get("content"), dict) and isinstance(manifest["content"].get("models"), list):
+        referenced_glbs = set()
+        for m in manifest["content"]["models"]:
+            if isinstance(m, dict):
+                ap = str(m.get("asset") or m.get("path") or "").lstrip("/").replace("\\", "/")
+                if ap:
+                    referenced_glbs.add(ap)
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -4334,6 +4351,8 @@ def owner_export_scene_zip(
         for ra in assets:
             rel_path = (ra.asset_path or "").lstrip("/").replace("\\", "/")
             if not rel_path or ".." in rel_path.split("/"):
+                continue
+            if referenced_glbs is not None and rel_path.lower().endswith(".glb") and rel_path not in referenced_glbs:
                 continue
             data = storage.get_bytes(ra.sha256)
             if data is None:
