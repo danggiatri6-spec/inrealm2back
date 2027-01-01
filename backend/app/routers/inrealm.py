@@ -1902,8 +1902,18 @@ def rez_my_private_plant_scene(
     pid = int(payload.parcel_local_id)
     if not reg or pid <= 0:
         raise HTTPException(status_code=400, detail="Invalid region_name or parcel_local_id")
-    if len(payload.instances) > 600:
-        raise HTTPException(status_code=400, detail="Too many plant instances (max 600)")
+    if len(payload.instances) > 60:
+        raise HTTPException(status_code=400, detail="Private Scene 上限 60 件物品（乔木 ≤ 20 棵）")
+    tree_count = 0
+    for inst in payload.instances:
+        pid_str = str((inst or {}).get("plant_id") or "").lower()
+        name_str = str((inst or {}).get("name") or "").lower()
+        layer_str = str((inst or {}).get("layer") or "").lower()
+        if layer_str == "tree" or any(k in pid_str for k in ("tree", "pine_", "fir_", "palm", "oak", "birch", "maple")) or "乔木" in name_str:
+            if "sapling" not in pid_str or "pine_sapling_medium" in pid_str:
+                tree_count += 1
+    if tree_count > 20:
+        raise HTTPException(status_code=400, detail=f"Private Scene 乔木上限 20 棵（当前 {tree_count} 棵）")
 
     existing = db.execute(
         text("SELECT region_name, parcel_local_id FROM inrealm_private_plant_scenes WHERE avatar_uuid = :u"),
