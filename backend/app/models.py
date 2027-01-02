@@ -460,3 +460,25 @@ class StreamViewCredential(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InRealmAiHelpConfig(Base):
+    """Singleton server-side configuration for the InRealm Viewer AI Help module.
+
+    Stores the DeepSeek (or OpenAI-compatible) API key and the official User Guide
+    knowledge base managed from the Owner Admin Console. The raw API key is never
+    exposed to the Viewer or returned verbatim to the browser.
+    """
+
+    __tablename__ = "inrealm_ai_help_config"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    provider: Mapped[str] = mapped_column(String(32), default="deepseek")
+    api_base_url: Mapped[str] = mapped_column(String(256), default="https://api.deepseek.com")
+    model_name: Mapped[str] = mapped_column(String(64), default="deepseek-flash")
+    api_key: Mapped[str] = mapped_column(Text, default="")
+    user_guide_markdown: Mapped[str] = mapped_column(Text, default="")
+    refusal_message: Mapped[str] = mapped_column(Text, default="")
+    max_tokens: Mapped[int] = mapped_column(Integer, default=350)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
