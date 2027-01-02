@@ -5867,3 +5867,279 @@ def inrealm_ai_chat(body: InRealmAiChatRequest) -> dict[str, Any]:
         "reply": _builtin_inrealm_ai_reply(msg, scene_name=body.scene_name, region_name=body.region_name),
         "source": "builtin",
     }
+
+
+def _ensure_private_assets_table(db: Session) -> None:
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS inrealm_private_assets (
+            id VARCHAR(64) PRIMARY KEY,
+            name VARCHAR(128) NOT NULL,
+            category VARCHAR(32) NOT NULL DEFAULT 'temperate',
+            layer VARCHAR(32) NOT NULL DEFAULT 'tree',
+            glb_sha256 VARCHAR(64) NOT NULL,
+            glb_size_bytes INTEGER NOT NULL DEFAULT 0,
+            thumb_sha256 VARCHAR(64) NOT NULL DEFAULT '',
+            thumb_media_type VARCHAR(64) NOT NULL DEFAULT 'image/webp',
+            min_spacing DOUBLE PRECISION NOT NULL DEFAULT 2.5,
+            scale_min DOUBLE PRECISION NOT NULL DEFAULT 0.85,
+            scale_max DOUBLE PRECISION NOT NULL DEFAULT 1.20,
+            sink DOUBLE PRECISION NOT NULL DEFAULT 0.15,
+            enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP WITH TIME ZONE NOT NULL
+        )
+    """))
+    db.commit()
+
+
+def _serialize_private_asset_row(row: Any) -> dict[str, Any]:
+    asset_id = str(row[0])
+    has_thumb = bool(row[6])
+    return {
+        "id": asset_id,
+        "name": str(row[1]),
+        "category": str(row[2]),
+        "biome": str(row[2]),
+        "layer": str(row[3]),
+        "glb_sha256": str(row[4]),
+        "size_bytes": int(row[5] or 0),
+        "sizeKB": round(int(row[5] or 0) / 1024.0, 1),
+        "has_thumb": has_thumb,
+        "glb_url": f"/api/v1/inrealm/public/private-assets/{asset_id}/glb",
+        "thumb_url": f"/api/v1/inrealm/public/private-assets/{asset_id}/thumb" if has_thumb else "",
+        "min_spacing": float(row[8] if row[8] is not None else 2.5),
+        "scale_min": float(row[9] if row[9] is not None else 0.85),
+        "scale_max": float(row[10] if row[10] is not None else 1.20),
+        "sink": float(row[11] if row[11] is not None else 0.15),
+        "enabled": bool(row[12]),
+        "created_at": row[13].isoformat() if hasattr(row[13], "isoformat") else str(row[13] or ""),
+    }
+
+
+@router.get("/owner/private-assets")
+def owner_list_private_assets(
+    db: Session = Depends(get_db),
+    _owner_id: str = Depends(require_owner),
+) -> dict[str, Any]:
+    _ensure_private_assets_table(db)
+    rows = db.execute(text("""
+        SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
+               thumb_sha256, thumb_media_type, min_spacing, scale_min,
+               scale_max, sink, enabled, created_at
+        FROM inrealm_private_assets
+        ORDER BY created_at DESC
+    """)).fetchall()
+    return {"assets": [_serialize_private_asset_row(r) for r in rows]}
+
+
+@router.post("/owner/private-assets")
+async def owner_upload_private_asset(
+    name: str = Form(..., min_length=1, max_length=128),
+    category: str = Form(default="temperate"),
+    layer: str = Form(default="tree"),
+    min_spacing: float = Form(default=2.5),
+    scale_min: float = Form(default=0.85),
+    scale_max: float = Form(default=1.20),
+    sink: float = Form(default=0.15),
+    glb_file: UploadFile = File(...),
+    thumb_file: UploadFile | None = File(default=None),
+    db: Session = Depends(get_db),
+    _owner_id: str = Depends(require_owner),
+) -> dict[str, Any]:
+    _ensure_private_assets_table(db)
+    cat = category.strip().lower()
+    if cat not in {"temperate", "tropical", "shrub_grass", "rock"}:
+        cat = "temperate"
+    lyr = layer.strip().lower()
+    if lyr not in {"tree", "shrub", "grass", "rock"}:
+        lyr = "rock" if cat == "rock" else "tree"
+
+    glb_bytes = await glb_file.read()
+    if not glb_bytes:
+        raise HTTPException(status_code=422, detail="GLB file is empty")
+    if len(glb_bytes) > MAX_ASSET_BYTES:
+        raise HTTPException(status_code=413, detail="GLB file exceeds size limit")
+    glb_sha = storage.put_bytes(glb_bytes)
+
+    thumb_sha = ""
+    thumb_ct = "image/webp"
+    if thumb_file is not None:
+        thumb_bytes = await thumb_file.read()
+        if thumb_bytes:
+            if len(thumb_bytes) > 10 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Thumbnail exceeds 10MB limit")
+            thumb_sha = storage.put_bytes(thumb_bytes)
+            thumb_ct = (thumb_file.content_type or "image/webp").strip() or "image/webp"
+
+    asset_id = new_opaque_id("pa_", 10)
+    now = datetime.now(timezone.utc)
+    db.execute(
+        text("""
+            INSERT INTO inrealm_private_assets (
+                id, name, category, layer, glb_sha256, glb_size_bytes,
+                thumb_sha256, thumb_media_type, min_spacing, scale_min,
+                scale_max, sink, enabled, created_at
+            ) VALUES (
+                :id, :name, :category, :layer, :glb_sha256, :glb_size_bytes,
+                :thumb_sha256, :thumb_media_type, :min_spacing, :scale_min,
+                :scale_max, :sink, TRUE, :created_at
+            )
+        """),
+        {
+            "id": asset_id,
+            "name": name.strip(),
+            "category": cat,
+            "layer": lyr,
+            "glb_sha256": glb_sha,
+            "glb_size_bytes": len(glb_bytes),
+            "thumb_sha256": thumb_sha,
+            "thumb_media_type": thumb_ct,
+            "min_spacing": float(min_spacing),
+            "scale_min": float(scale_min),
+            "scale_max": float(scale_max),
+            "sink": float(sink),
+            "created_at": now,
+        },
+    )
+    db.commit()
+    row = db.execute(
+        text("""
+            SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
+                   thumb_sha256, thumb_media_type, min_spacing, scale_min,
+                   scale_max, sink, enabled, created_at
+            FROM inrealm_private_assets WHERE id = :id
+        """),
+        {"id": asset_id},
+    ).fetchone()
+    return {"ok": True, "asset": _serialize_private_asset_row(row)}
+
+
+class PrivateAssetPatchRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    category: str | None = None
+    layer: str | None = None
+    min_spacing: float | None = None
+    scale_min: float | None = None
+    scale_max: float | None = None
+    sink: float | None = None
+    enabled: bool | None = None
+
+
+@router.patch("/owner/private-assets/{asset_id}")
+def owner_patch_private_asset(
+    asset_id: str,
+    body: PrivateAssetPatchRequest,
+    db: Session = Depends(get_db),
+    _owner_id: str = Depends(require_owner),
+) -> dict[str, Any]:
+    _ensure_private_assets_table(db)
+    existing = db.execute(
+        text("SELECT id FROM inrealm_private_assets WHERE id = :id"),
+        {"id": asset_id},
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Private asset not found")
+    updates: list[str] = []
+    params: dict[str, Any] = {"id": asset_id}
+    if body.name is not None:
+        updates.append("name = :name")
+        params["name"] = body.name.strip()
+    if body.category is not None and body.category.strip().lower() in {"temperate", "tropical", "shrub_grass", "rock"}:
+        updates.append("category = :category")
+        params["category"] = body.category.strip().lower()
+    if body.layer is not None and body.layer.strip().lower() in {"tree", "shrub", "grass", "rock"}:
+        updates.append("layer = :layer")
+        params["layer"] = body.layer.strip().lower()
+    if body.min_spacing is not None:
+        updates.append("min_spacing = :min_spacing")
+        params["min_spacing"] = float(body.min_spacing)
+    if body.scale_min is not None:
+        updates.append("scale_min = :scale_min")
+        params["scale_min"] = float(body.scale_min)
+    if body.scale_max is not None:
+        updates.append("scale_max = :scale_max")
+        params["scale_max"] = float(body.scale_max)
+    if body.sink is not None:
+        updates.append("sink = :sink")
+        params["sink"] = float(body.sink)
+    if body.enabled is not None:
+        updates.append("enabled = :enabled")
+        params["enabled"] = bool(body.enabled)
+    if updates:
+        db.execute(text(f"UPDATE inrealm_private_assets SET {', '.join(updates)} WHERE id = :id"), params)
+        db.commit()
+    row = db.execute(
+        text("""
+            SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
+                   thumb_sha256, thumb_media_type, min_spacing, scale_min,
+                   scale_max, sink, enabled, created_at
+            FROM inrealm_private_assets WHERE id = :id
+        """),
+        {"id": asset_id},
+    ).fetchone()
+    return {"ok": True, "asset": _serialize_private_asset_row(row)}
+
+
+@router.delete("/owner/private-assets/{asset_id}")
+def owner_delete_private_asset(
+    asset_id: str,
+    db: Session = Depends(get_db),
+    _owner_id: str = Depends(require_owner),
+) -> dict[str, Any]:
+    _ensure_private_assets_table(db)
+    res = db.execute(text("DELETE FROM inrealm_private_assets WHERE id = :id"), {"id": asset_id})
+    db.commit()
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Private asset not found")
+    return {"ok": True, "deleted": asset_id}
+
+
+@router.get("/public/private-assets")
+def public_list_private_assets(db: Session = Depends(get_db)) -> dict[str, Any]:
+    _ensure_private_assets_table(db)
+    rows = db.execute(text("""
+        SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
+               thumb_sha256, thumb_media_type, min_spacing, scale_min,
+               scale_max, sink, enabled, created_at
+        FROM inrealm_private_assets
+        WHERE enabled = TRUE
+        ORDER BY created_at DESC
+    """)).fetchall()
+    return {"assets": [_serialize_private_asset_row(r) for r in rows]}
+
+
+@router.get("/public/private-assets/{asset_id}/glb")
+def public_get_private_asset_glb(asset_id: str, db: Session = Depends(get_db)) -> Response:
+    _ensure_private_assets_table(db)
+    row = db.execute(
+        text("SELECT glb_sha256 FROM inrealm_private_assets WHERE id = :id"),
+        {"id": asset_id},
+    ).fetchone()
+    if row is None or not row[0]:
+        raise HTTPException(status_code=404, detail="Private asset not found")
+    data = storage.get_bytes(str(row[0]))
+    if data is None:
+        raise HTTPException(status_code=404, detail="GLB blob missing")
+    return Response(
+        content=data,
+        media_type="model/gltf-binary",
+        headers={"Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"},
+    )
+
+
+@router.get("/public/private-assets/{asset_id}/thumb")
+def public_get_private_asset_thumb(asset_id: str, db: Session = Depends(get_db)) -> Response:
+    _ensure_private_assets_table(db)
+    row = db.execute(
+        text("SELECT thumb_sha256, thumb_media_type FROM inrealm_private_assets WHERE id = :id"),
+        {"id": asset_id},
+    ).fetchone()
+    if row is None or not row[0]:
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    data = storage.get_bytes(str(row[0]))
+    if data is None:
+        raise HTTPException(status_code=404, detail="Thumbnail blob missing")
+    return Response(
+        content=data,
+        media_type=str(row[1] or "image/webp"),
+        headers={"Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"},
+    )
