@@ -2035,6 +2035,182 @@ def get_parcel_private_plant_scenes(
 
 BASIC_SCENE_WEEKLY_LINDEN = 25
 FULL_SCENE_WEEKLY_LINDEN = 65
+ALTITUDE_BAND_SIZE_M = 200.0
+ALTITUDE_FINE_TUNE_MAX_M = 30.0
+
+
+def _alt_band(z: float) -> int:
+    return int(round(float(z) / ALTITUDE_BAND_SIZE_M))
+
+
+def _ensure_account_tier_table(db: Session) -> None:
+    from sqlalchemy import text
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS inrealm_account_tiers (
+            avatar_uuid VARCHAR(64) PRIMARY KEY,
+            avatar_name VARCHAR(128) NOT NULL DEFAULT '',
+            plan_tier VARCHAR(16) NOT NULL DEFAULT 'full',
+            updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+        )
+    """))
+
+
+def _get_account_plan_tier(db: Session, avatar_uuid: str) -> str:
+    from sqlalchemy import text
+    _ensure_account_tier_table(db)
+    row = db.execute(
+        text("SELECT plan_tier FROM inrealm_account_tiers WHERE avatar_uuid = :u"),
+        {"u": avatar_uuid},
+    ).fetchone()
+    if row is not None and str(row[0] or "").strip().lower() == "basic":
+        return "basic"
+    return "full"
+
+
+def _set_account_plan_tier(db: Session, avatar_uuid: str, avatar_name: str, plan_tier: str) -> None:
+    from sqlalchemy import text
+    _ensure_account_tier_table(db)
+    now = datetime.now(timezone.utc)
+    db.execute(
+        text("""
+            INSERT INTO inrealm_account_tiers (avatar_uuid, avatar_name, plan_tier, updated_at)
+            VALUES (:u, :n, :t, :now)
+            ON CONFLICT (avatar_uuid) DO UPDATE SET
+                avatar_name = EXCLUDED.avatar_name,
+                plan_tier = EXCLUDED.plan_tier,
+                updated_at = EXCLUDED.updated_at
+        """),
+        {"u": avatar_uuid, "n": avatar_name, "t": plan_tier, "now": now},
+    )
+
+
+def _ensure_slot_anchors_table(db: Session) -> None:
+    from sqlalchemy import text
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS inrealm_slot_base_altitudes (
+            gateway_id VARCHAR(128) NOT NULL,
+            region_name VARCHAR(128) NOT NULL,
+            parcel_id VARCHAR(128) NOT NULL,
+            alt_band INTEGER NOT NULL,
+            base_anchor_z DOUBLE PRECISION NOT NULL,
+            PRIMARY KEY (gateway_id, region_name, parcel_id, alt_band)
+        )
+    """))
+
+
+def _get_slot_base_z(db: Session, gw_id: str, region_name: str, parcel_id: str, alt_band: int) -> float | None:
+    from sqlalchemy import text
+    _ensure_slot_anchors_table(db)
+    row = db.execute(
+        text("""
+            SELECT base_anchor_z FROM inrealm_slot_base_altitudes
+            WHERE gateway_id = :g AND region_name = :r AND parcel_id = :p AND alt_band = :b
+        """),
+        {"g": gw_id, "r": region_name.strip().lower(), "p": parcel_id.strip().lower(), "b": int(alt_band)},
+    ).fetchone()
+    return float(row[0]) if row is not None and row[0] is not None else None
+
+
+def _upsert_slot_base_z(db: Session, gw_id: str, region_name: str, parcel_id: str, alt_band: int, base_z: float) -> None:
+    from sqlalchemy import text
+    _ensure_slot_anchors_table(db)
+    db.execute(
+        text("""
+            INSERT INTO inrealm_slot_base_altitudes (gateway_id, region_name, parcel_id, alt_band, base_anchor_z)
+            VALUES (:g, :r, :p, :b, :z)
+            ON CONFLICT (gateway_id, region_name, parcel_id, alt_band) DO NOTHING
+        """),
+        {"g": gw_id, "r": region_name.strip().lower(), "p": parcel_id.strip().lower(), "b": int(alt_band), "z": float(base_z)},
+    )
+
+
+class PlanTierSwitchRequest(BaseModel):
+    plan_tier: str = Field(pattern="^(basic|full)$")
+
+
+@router.get("/account/plan-tier")
+def get_account_plan_tier(
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    tier = _get_account_plan_tier(db, identity.avatar_uuid)
+    price = BASIC_SCENE_WEEKLY_LINDEN if tier == "basic" else FULL_SCENE_WEEKLY_LINDEN
+    return {
+        "ok": True,
+        "avatar_uuid": identity.avatar_uuid,
+        "avatar_name": identity.username,
+        "plan_tier": tier,
+        "weekly_price_linden": price,
+    }
+
+
+@router.post("/account/plan-tier")
+def switch_account_plan_tier(
+    body: PlanTierSwitchRequest,
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Switch account plan between Full (L$65/wk) and Basic (L$25/wk).
+
+    Downgrading Full -> Basic IMMEDIATELY derezzes ALL active scenes for this user
+    and locks out Full scene permissions until upgraded back to Full.
+    """
+    target_tier = body.plan_tier.strip().lower()
+    cur_tier = _get_account_plan_tier(db, identity.avatar_uuid)
+    allowed_row = _get_allowed_avatar_row(db, identity)
+    derezzed_count = 0
+
+    if target_tier == "basic" and cur_tier != "basic":
+        gw_id = _avatar_gateway_id(db, identity)
+        active_bindings = (
+            db.query(RegionBinding)
+            .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
+            .all()
+        )
+        for b in active_bindings:
+            b.enabled = False
+            derezzed_count += 1
+        _set_account_plan_tier(db, identity.avatar_uuid, identity.username, "basic")
+        if allowed_row is not None:
+            allowed_row.price_linden_per_week_scene = BASIC_SCENE_WEEKLY_LINDEN
+        db.commit()
+        return {
+            "ok": True,
+            "plan_tier": "basic",
+            "weekly_price_linden": BASIC_SCENE_WEEKLY_LINDEN,
+            "derezzed_count": derezzed_count,
+            "message": f"已降档至 Basic（L$25/周），已自动卸载 {derezzed_count} 个场景并锁定 Full 场景权限。",
+        }
+
+    if target_tier == "full" and cur_tier != "full":
+        upgrade_diff = FULL_SCENE_WEEKLY_LINDEN - BASIC_SCENE_WEEKLY_LINDEN
+        if allowed_row is not None:
+            bal = int(allowed_row.paid_balance_linden or 0)
+            if bal < upgrade_diff:
+                raise HTTPException(
+                    status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                    detail=f"余额不足（当前 L${bal}，升级 Full 需补差价 L${upgrade_diff}），请先充值。",
+                )
+            allowed_row.paid_balance_linden = bal - upgrade_diff
+            allowed_row.price_linden_per_week_scene = FULL_SCENE_WEEKLY_LINDEN
+        _set_account_plan_tier(db, identity.avatar_uuid, identity.username, "full")
+        db.commit()
+        return {
+            "ok": True,
+            "plan_tier": "full",
+            "weekly_price_linden": FULL_SCENE_WEEKLY_LINDEN,
+            "derezzed_count": 0,
+            "message": "已升级至 Full（L$65/周），Full 场景权限已解锁。",
+        }
+
+    price = BASIC_SCENE_WEEKLY_LINDEN if cur_tier == "basic" else FULL_SCENE_WEEKLY_LINDEN
+    return {
+        "ok": True,
+        "plan_tier": cur_tier,
+        "weekly_price_linden": price,
+        "derezzed_count": 0,
+        "message": f"当前已是 {cur_tier.upper()} 套餐。",
+    }
 
 
 def _scene_tier_and_price(scene: Scene, manifest: dict[str, Any] | None = None) -> tuple[str, int]:
@@ -2229,21 +2405,47 @@ def rez_scene_for_avatar(
             ),
         )
     max_parcels = max(1, int(allowed_row.max_concurrent_scenes or 1)) if allowed_row is not None else 1
-    scene_tier, tier_default_price = _scene_tier_and_price(scene)
+    active_manifest_for_tier: dict[str, Any] = {}
+    if scene.current_revision >= 1:
+        _t_rev = (
+            db.query(SceneRevision)
+            .filter(SceneRevision.scene_id == scene.id, SceneRevision.revision_number == scene.current_revision)
+            .one_or_none()
+        )
+        if _t_rev is not None and _t_rev.manifest_json:
+            try:
+                _parsed = json.loads(_t_rev.manifest_json)
+                if isinstance(_parsed, dict):
+                    active_manifest_for_tier = _parsed
+            except Exception:
+                pass
+    scene_tier, tier_default_price = _scene_tier_and_price(scene, active_manifest_for_tier)
+    user_plan_tier = _get_account_plan_tier(db, identity.avatar_uuid)
+    if user_plan_tier == "basic" and scene_tier == "full":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="当前套餐为 Basic（L$25/周），已锁定 Full 场景权限。请升级至 Full（L$65/周）后再使用。",
+        )
     if scene_tier == "basic":
         weekly_cost = BASIC_SCENE_WEEKLY_LINDEN
     else:
         weekly_cost = int(allowed_row.price_linden_per_week_scene or FULL_SCENE_WEEKLY_LINDEN) if allowed_row is not None else FULL_SCENE_WEEKLY_LINDEN
+    req_z = float(body.fixed_altitude_m if body.fixed_altitude_m is not None else (body.anchor_z or 0.0))
+    target_band = _alt_band(req_z)
     active_gw_bindings = (
         db.query(RegionBinding)
         .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
         .all()
     )
     active_slots = {
-        ((b.region_name or "").strip().lower(), (b.parcel_id or "").strip().lower())
+        (
+            (b.region_name or "").strip().lower(),
+            (b.parcel_id or "").strip().lower(),
+            _alt_band(float(b.fixed_altitude_m if b.fixed_altitude_m is not None else (b.anchor_z or 0.0))),
+        )
         for b in active_gw_bindings
     }
-    target_slot = (target_region.lower(), target_parcel.lower())
+    target_slot = (target_region.lower(), target_parcel.lower(), target_band)
     if paid and target_slot not in active_slots and len(active_slots) >= 1:
         if not body.confirm_extra_slot:
             raise HTTPException(
@@ -2311,6 +2513,17 @@ def rez_scene_for_avatar(
                         saved_fixed_alt = pz
             except Exception:
                 pass
+
+    # Enforce locked base altitude per (gateway, region, parcel, alt_band) slot:
+    # Switching to any 2nd/3rd scene in the same slot automatically rezzes at the locked base_anchor_z.
+    locked_base_z = _get_slot_base_z(db, gw_id, target_region, target_parcel, target_band)
+    if locked_base_z is not None:
+        saved_az = locked_base_z
+        saved_fixed_alt = locked_base_z
+        saved_elev = "fixed_altitude"
+        saved_mode = "manual_anchor"
+    else:
+        _upsert_slot_base_z(db, gw_id, target_region, target_parcel, target_band, req_z)
 
     # Atomically disable any previous active binding for this scene elsewhere,
     # AND disable any OTHER scene's active binding owned by THIS SAME avatar/gateway
@@ -2494,6 +2707,20 @@ def save_scene_placement_and_env(
         if body.anchor_y is not None:
             binding.anchor_y = body.anchor_y
         if body.anchor_z is not None:
+            cur_z = float(binding.fixed_altitude_m if binding.fixed_altitude_m is not None else (binding.anchor_z or 0.0))
+            slot_band = _alt_band(cur_z)
+            base_z = _get_slot_base_z(db, binding.gateway_id, binding.region_name or "", binding.parcel_id or "", slot_band)
+            if base_z is None:
+                base_z = cur_z
+                _upsert_slot_base_z(db, binding.gateway_id, binding.region_name or "", binding.parcel_id or "", slot_band, base_z)
+            if abs(float(body.anchor_z) - base_z) > ALTITUDE_FINE_TUNE_MAX_M:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        f"当前槽位基准高度已锁定在 Z={base_z:.1f}m（允许微调 ±{ALTITUDE_FINE_TUNE_MAX_M:.0f}m）。"
+                        "如需大幅改变高度层，请改绑（Change Parcel）或付费开通新槽位。"
+                    ),
+                )
             binding.anchor_z = body.anchor_z
             binding.elevation_mode = "fixed_altitude"
             binding.fixed_altitude_m = body.anchor_z
