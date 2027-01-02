@@ -3676,6 +3676,21 @@ def save_as_private_scene(
         )
     new_scene_id = existing_pub.id if existing_pub is not None else new_opaque_id("scene_")
     owner_key = f"avatar:{identity.avatar_uuid}"
+    if target_visibility == "private":
+        active_private_count = (
+            db.query(Scene)
+            .filter(
+                Scene.owner_id == owner_key,
+                Scene.visibility.in_(["private", "unlisted"]),
+                Scene.status != "archived",
+            )
+            .count()
+        )
+        if active_private_count >= 4:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="每名用户最多保存 4 个 Private Scene，请先删除旧的私人场景后再新建。",
+            )
 
     manifest: dict[str, Any] = {
         "format": "inrealm-scene-pack",
