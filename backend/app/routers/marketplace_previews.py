@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/previews", tags=["marketplace-previews"])
 
 MARKETPLACE_BASE = "https://marketplace.secondlife.com"
-MAX_LIVE_LOOKUPS_PER_REQUEST = 8
-NEGATIVE_CACHE_TTL_DAYS = 7
+MAX_LIVE_LOOKUPS_PER_REQUEST = 12
+NEGATIVE_CACHE_TTL_DAYS = 1
 REQUEST_TIMEOUT_SECONDS = 4.5
 
 _CHALLENGE_MARKERS = (
@@ -61,8 +61,12 @@ def _is_generic_item_name(name: str) -> bool:
 
 _DEMO_RE = re.compile(r"(^|[\s_\-\[\(\{])demo([\s_\-\]\)\}]|$)", re.IGNORECASE)
 _NOISE_PATTERNS = re.compile(
-    r"(\(\s*(copy|no\s*mod|no\s*copy|no\s*trans|add\s*me|wear\s*me|unpack|boxed|box|demo|gift|group\s*gift|\d+)\s*\)"
-    r"|\[\s*(boxed|box|unpack|add\s*me|wear\s*me|demo|gift)\s*\])",
+    r"(\(\s*(copy|no\s*mod|no\s*copy|no\s*trans|add\s*me|wear\s*me|wear|add|unpack|unpacked|boxed|box|demo|gift|group\s*gift|hud|left|right|l|r|xs|s|m|l|xl|xxl|maitreya|lara|larax|legacy|perky|reborn|kupra|ebody|genx|freya|hourglass|isis|belleza|slink|tonic|gianni|jake|classic|curvy|petite|\d+)\s*\)"
+    r"|\[\s*(boxed|box|unpack|unpacked|add\s*me|wear\s*me|wear|add|demo|gift|group\s*gift|hud|rare|common|gacha|vip|fatpack|maitreya|lara|larax|legacy|reborn|kupra|ebody|genx|left|right|\d+)\s*\])",
+    re.IGNORECASE,
+)
+_SL_TRAILING_NOISE_RE = re.compile(
+    r"(?:[\s\-–—|/]+(?:maitreya|larax|lara\s*x|lara|legacy|perky|reborn|kupra|ebody|genx|freya|hourglass|isis|belleza|slink|tonic|signature|gianni|jake|classic|curvy|petite|fatpack|unpacked|unpack|boxed|box|hud|wear\s*me|add\s*me|wear|add|left|right|v\d+(?:\.\d+)*))+\s*$",
     re.IGNORECASE,
 )
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -99,6 +103,7 @@ def _clean_search_name(name: str) -> str:
     s = _NOISE_PATTERNS.sub(" ", s)
     s = re.sub(r"[_]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip(" -–—|/.,:")
+    s = _SL_TRAILING_NOISE_RE.sub("", s).strip(" -–—|/.,:")
     return s[:160]
 
 
@@ -254,8 +259,11 @@ _STOP_WORDS = {
     "unpacked", "unpack", "add", "wear", "copy", "mod", "trans", "no",
     "full", "free", "gift", "group", "v1", "v2", "v3", "v4", "v5",
     "skin", "hair", "dress", "top", "pants", "shoes", "shape", "eyes",
-    "mesh", "bento", "maitreya", "legacy", "reborn", "lelutka", "genus",
-    "fatpack", "color", "black", "white", "red", "blue", "pink", "dark", "light",
+    "mesh", "bento", "maitreya", "lara", "larax", "legacy", "perky",
+    "reborn", "kupra", "ebody", "genx", "lelutka", "genus", "belleza",
+    "slink", "freya", "hourglass", "isis", "tonic", "gianni", "jake",
+    "fatpack", "rare", "common", "gacha", "vip", "left", "right",
+    "color", "black", "white", "red", "blue", "pink", "dark", "light",
 }
 
 
@@ -339,7 +347,7 @@ def _search_marketplace_once(client: httpx.Client, query_name: str, creator_name
         scored.sort(key=lambda pair: pair[0], reverse=True)
         best_score, best = scored[0]
         # Reject weak/unrelated results so wrong thumbnails are never saved to DB
-        min_required = 2.6 if brand else 3.8
+        min_required = 2.2 if brand else 3.0
         if best_score >= min_required:
             return best, False
 
@@ -408,11 +416,13 @@ class PreviewItemInput(BaseModel):
     creator_uuid: str = ""
     creator_name: str = ""
     name: str = ""
+    folder_name: str = ""
 
 
 class ResolvePreviewsRequest(BaseModel):
     items: list[PreviewItemInput] = Field(default_factory=list, max_length=15000)
     force_refresh: bool = False
+    cache_only: bool = False
 
 
 class BindPreviewRequest(BaseModel):
@@ -495,12 +505,16 @@ def resolve_previews(payload: ResolvePreviewsRequest, db: Session = Depends(get_
                     miss_keys.append(k)
 
     # 3. Polite live lookups (capped per request; stops immediately if blocked/challenged)
-    if miss_keys:
+    if miss_keys and not payload.cache_only:
         lookup_slice = miss_keys[:MAX_LIVE_LOOKUPS_PER_REQUEST]
         with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True) as client:
             for k in lookup_slice:
                 sample_item = key_to_items[k][0]
                 match, blocked = _search_marketplace_once(client, sample_item.name, sample_item.creator_name)
+                if not match and not blocked and (sample_item.folder_name or "").strip():
+                    folder_raw = sample_item.folder_name.strip()
+                    if not _is_generic_item_name(folder_raw) and _normalize_cache_key(folder_raw) != k:
+                        match, blocked = _search_marketplace_once(client, folder_raw, sample_item.creator_name)
                 if blocked:
                     # Do not retry or bypass anti-bot/CAPTCHA gates; return what we have.
                     break
