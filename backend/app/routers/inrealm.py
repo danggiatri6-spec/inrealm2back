@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import Header, APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, HttpUrl
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, ASSET_ALLOWED_HOSTS, INREALM_CHECKOUT_SECRET, MAX_ASSET_BYTES
