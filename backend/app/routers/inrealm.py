@@ -5020,20 +5020,36 @@ def owner_export_scene_zip(
                     referenced_glbs.add(ap)
 
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    seen_paths: set[str] = set()
+    skipped_assets: list[str] = []
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         zf.writestr("manifest.json", manifest_bytes)
         for ra in assets:
             rel_path = (ra.asset_path or "").lstrip("/").replace("\\", "/")
-            if not rel_path or ".." in rel_path.split("/"):
+            if not rel_path or ".." in rel_path.split("/") or rel_path in seen_paths:
                 continue
             if referenced_glbs is not None and rel_path.lower().endswith(".glb") and rel_path not in referenced_glbs:
                 continue
-            data = storage.get_bytes(ra.sha256)
-            if data is None:
+            try:
+                data = storage.get_bytes(ra.sha256)
+            except Exception:
+                skipped_assets.append(rel_path)
                 continue
-            compress = zipfile.ZIP_STORED if rel_path.lower().endswith(".glb") else zipfile.ZIP_DEFLATED
+            if data is None:
+                skipped_assets.append(rel_path)
+                continue
+            seen_paths.add(rel_path)
+            lower_p = rel_path.lower()
+            compress = (
+                zipfile.ZIP_STORED
+                if lower_p.endswith((".glb", ".png", ".jpg", ".jpeg", ".webp", ".ktx2"))
+                else zipfile.ZIP_DEFLATED
+            )
             zf.writestr(rel_path, data, compress_type=compress)
+            del data
+    if skipped_assets:
+        logger.warning("export-zip scene=%s rev=%s skipped %d missing/unreadable assets", scene.id, target_rev, len(skipped_assets))
 
     safe_ascii = re.sub(r"[^A-Za-z0-9._-]+", "_", (scene.title or scene.id)).strip("_") or scene.id
     ascii_name = f"{safe_ascii}-rev{target_rev}.zip"
@@ -5045,6 +5061,7 @@ def owner_export_scene_zip(
             "Content-Disposition": f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}',
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
+            "X-Export-Skipped": str(len(skipped_assets)),
         },
     )
 

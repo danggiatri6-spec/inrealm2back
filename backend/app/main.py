@@ -258,6 +258,7 @@ app.add_middleware(
     # Viewer uses explicit API headers, not cross-origin cookies.
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    expose_headers=["Content-Disposition", "X-Export-Skipped"],
     allow_headers=[
         "Authorization",
         "Content-Type",
