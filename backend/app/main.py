@@ -259,15 +259,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     expose_headers=["Content-Disposition", "X-Export-Skipped"],
-    allow_headers=[
-        "Authorization",
-        "Content-Type",
-        "X-API-Key",
-        "X-InRealm-Gateway",
-        "X-InRealm-Stream-Publisher",
-        "X-InRealm-Provisioning-Key",
-        "X-InRealm-Viewer-Session",
-    ],
+    allow_headers=["*"],
 )
 
 app.include_router(owners.router)
