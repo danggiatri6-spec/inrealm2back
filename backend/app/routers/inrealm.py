@@ -2612,6 +2612,10 @@ def list_rezzable_scenes(
                     "season": bool(raw_caps.get("season", False)),
                     "wind": bool(raw_caps.get("wind", False)),
                     "foliage_scale": bool(raw_caps.get("foliage_scale", False)),
+            "weather_rain": bool(raw_caps.get("weather_rain", True)),
+            "weather_snow": bool(raw_caps.get("weather_snow", True)),
+                    "weather_rain": bool(raw_caps.get("weather_rain", True)),
+                    "weather_snow": bool(raw_caps.get("weather_snow", True)),
                 }
                 if raw_caps is not None
                 else {
@@ -2621,6 +2625,12 @@ def list_rezzable_scenes(
                     "season": False,
                     "wind": False,
                     "foliage_scale": False,
+        "weather_rain": True,
+        "weather_snow": True,
+            "weather_rain": True,
+            "weather_snow": True,
+                    "weather_rain": True,
+                    "weather_snow": True,
                 }
             )
             tier, weekly_price = _scene_tier_and_price(s, manifest)
@@ -4176,6 +4186,8 @@ def owner_compose_scene(
         "season": False,
         "wind": False,
         "foliage_scale": False,
+        "weather_rain": True,
+        "weather_snow": True,
     }
     manifest = {
         "format": "inrealm-scene-pack",
@@ -4557,6 +4569,8 @@ class UpdateSceneCapabilitiesRequest(BaseModel):
     season: bool = False
     wind: bool = False
     foliage_scale: bool = False
+    weather_rain: bool = True
+    weather_snow: bool = True
     env_foliage_scale: float | None = Field(default=None, ge=0.4, le=2.5)
     env_glb_wind: float | None = Field(default=None, ge=0.0, le=3.0)
 
@@ -4591,6 +4605,8 @@ def owner_update_scene_capabilities(
         "season": bool(body.season),
         "wind": bool(body.wind),
         "foliage_scale": bool(body.foliage_scale),
+        "weather_rain": bool(body.weather_rain),
+        "weather_snow": bool(body.weather_snow),
     }
     if rev is None:
         manifest = {
@@ -5367,6 +5383,8 @@ def _build_public_scene_payload(db: Session, s: Scene, base_url: str) -> dict[st
             "season": bool(raw_caps.get("season", False)),
             "wind": bool(raw_caps.get("wind", False)),
             "foliage_scale": bool(raw_caps.get("foliage_scale", False)),
+            "weather_rain": bool(raw_caps.get("weather_rain", True)),
+            "weather_snow": bool(raw_caps.get("weather_snow", True)),
         }
     else:
         caps = {
@@ -5378,6 +5396,10 @@ def _build_public_scene_payload(db: Session, s: Scene, base_url: str) -> dict[st
             "season": False,
             "wind": False,
             "foliage_scale": False,
+        "weather_rain": True,
+        "weather_snow": True,
+            "weather_rain": True,
+            "weather_snow": True,
         }
     assets_out: list[dict[str, Any]] = []
     if rev is not None:
