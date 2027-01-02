@@ -2035,155 +2035,326 @@ def get_parcel_private_plant_scenes(
 
 BASIC_SCENE_WEEKLY_LINDEN = 25
 FULL_SCENE_WEEKLY_LINDEN = 65
-ALTITUDE_BAND_SIZE_M = 200.0
 ALTITUDE_FINE_TUNE_MAX_M = 30.0
+CROSS_TENANT_PROTECT_M = 80.0
 
 
-def _alt_band(z: float) -> int:
-    return int(round(float(z) / ALTITUDE_BAND_SIZE_M))
-
-
-def _ensure_account_tier_table(db: Session) -> None:
+def _ensure_parcel_license_table(db: Session) -> None:
     from sqlalchemy import text
     db.execute(text("""
-        CREATE TABLE IF NOT EXISTS inrealm_account_tiers (
-            avatar_uuid VARCHAR(64) PRIMARY KEY,
+        CREATE TABLE IF NOT EXISTS inrealm_parcel_licenses (
+            id VARCHAR(64) PRIMARY KEY,
+            avatar_uuid VARCHAR(64) NOT NULL,
             avatar_name VARCHAR(128) NOT NULL DEFAULT '',
+            gateway_id VARCHAR(128) NOT NULL,
+            region_name VARCHAR(128) NOT NULL,
+            parcel_id VARCHAR(128) NOT NULL,
+            base_anchor_z DOUBLE PRECISION,
             plan_tier VARCHAR(16) NOT NULL DEFAULT 'full',
+            status VARCHAR(16) NOT NULL DEFAULT 'active',
+            expires_at TIMESTAMP WITH TIME ZONE,
+            created_at TIMESTAMP WITH TIME ZONE NOT NULL,
             updated_at TIMESTAMP WITH TIME ZONE NOT NULL
         )
     """))
 
 
-def _get_account_plan_tier(db: Session, avatar_uuid: str) -> str:
-    from sqlalchemy import text
-    _ensure_account_tier_table(db)
-    row = db.execute(
-        text("SELECT plan_tier FROM inrealm_account_tiers WHERE avatar_uuid = :u"),
-        {"u": avatar_uuid},
-    ).fetchone()
-    if row is not None and str(row[0] or "").strip().lower() == "basic":
-        return "basic"
-    return "full"
+def _norm_slot(region_name: str, parcel_id: str) -> tuple[str, str]:
+    return (region_name or "").strip().lower(), (parcel_id or "").strip().lower()
 
 
-def _set_account_plan_tier(db: Session, avatar_uuid: str, avatar_name: str, plan_tier: str) -> None:
+def _find_matching_parcel_license(
+    db: Session,
+    avatar_uuid: str,
+    region_name: str,
+    parcel_id: str,
+    anchor_z: float,
+) -> dict[str, Any] | None:
     from sqlalchemy import text
-    _ensure_account_tier_table(db)
+    _ensure_parcel_license_table(db)
+    r_norm, p_norm = _norm_slot(region_name, parcel_id)
+    rows = db.execute(
+        text("""
+            SELECT id, avatar_uuid, avatar_name, gateway_id, region_name, parcel_id,
+                   base_anchor_z, plan_tier, status, expires_at
+            FROM inrealm_parcel_licenses
+            WHERE avatar_uuid = :u AND region_name = :r AND parcel_id = :p AND status = 'active'
+            ORDER BY updated_at DESC
+        """),
+        {"u": avatar_uuid, "r": r_norm, "p": p_norm},
+    ).fetchall()
     now = datetime.now(timezone.utc)
-    db.execute(
-        text("""
-            INSERT INTO inrealm_account_tiers (avatar_uuid, avatar_name, plan_tier, updated_at)
-            VALUES (:u, :n, :t, :now)
-            ON CONFLICT (avatar_uuid) DO UPDATE SET
-                avatar_name = EXCLUDED.avatar_name,
-                plan_tier = EXCLUDED.plan_tier,
-                updated_at = EXCLUDED.updated_at
-        """),
-        {"u": avatar_uuid, "n": avatar_name, "t": plan_tier, "now": now},
-    )
-
-
-def _ensure_slot_anchors_table(db: Session) -> None:
-    from sqlalchemy import text
-    db.execute(text("""
-        CREATE TABLE IF NOT EXISTS inrealm_slot_base_altitudes (
-            gateway_id VARCHAR(128) NOT NULL,
-            region_name VARCHAR(128) NOT NULL,
-            parcel_id VARCHAR(128) NOT NULL,
-            alt_band INTEGER NOT NULL,
-            base_anchor_z DOUBLE PRECISION NOT NULL,
-            PRIMARY KEY (gateway_id, region_name, parcel_id, alt_band)
-        )
-    """))
-
-
-def _get_slot_base_z(db: Session, gw_id: str, region_name: str, parcel_id: str, alt_band: int) -> float | None:
-    from sqlalchemy import text
-    _ensure_slot_anchors_table(db)
-    row = db.execute(
-        text("""
-            SELECT base_anchor_z FROM inrealm_slot_base_altitudes
-            WHERE gateway_id = :g AND region_name = :r AND parcel_id = :p AND alt_band = :b
-        """),
-        {"g": gw_id, "r": region_name.strip().lower(), "p": parcel_id.strip().lower(), "b": int(alt_band)},
-    ).fetchone()
-    return float(row[0]) if row is not None and row[0] is not None else None
-
-
-def _upsert_slot_base_z(db: Session, gw_id: str, region_name: str, parcel_id: str, alt_band: int, base_z: float) -> None:
-    from sqlalchemy import text
-    _ensure_slot_anchors_table(db)
-    db.execute(
-        text("""
-            INSERT INTO inrealm_slot_base_altitudes (gateway_id, region_name, parcel_id, alt_band, base_anchor_z)
-            VALUES (:g, :r, :p, :b, :z)
-            ON CONFLICT (gateway_id, region_name, parcel_id, alt_band) DO NOTHING
-        """),
-        {"g": gw_id, "r": region_name.strip().lower(), "p": parcel_id.strip().lower(), "b": int(alt_band), "z": float(base_z)},
-    )
-
-
-class PlanTierSwitchRequest(BaseModel):
-    plan_tier: str = Field(pattern="^(basic|full)$")
-
-
-@router.get("/account/plan-tier")
-def get_account_plan_tier(
-    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    tier = _get_account_plan_tier(db, identity.avatar_uuid)
-    price = BASIC_SCENE_WEEKLY_LINDEN if tier == "basic" else FULL_SCENE_WEEKLY_LINDEN
+    best_match = None
+    best_dist = 1e9
+    for row in rows:
+        exp = row[9]
+        if exp is not None:
+            exp_utc = exp if exp.tzinfo is not None else exp.replace(tzinfo=timezone.utc)
+            if exp_utc < now:
+                continue
+        bz = row[6]
+        if bz is None:
+            if best_match is None:
+                best_match = row
+            continue
+        dist = abs(float(anchor_z) - float(bz))
+        if dist <= ALTITUDE_FINE_TUNE_MAX_M and dist < best_dist:
+            best_dist = dist
+            best_match = row
+    if best_match is None:
+        return None
     return {
-        "ok": True,
-        "avatar_uuid": identity.avatar_uuid,
-        "avatar_name": identity.username,
-        "plan_tier": tier,
-        "weekly_price_linden": price,
+        "id": best_match[0],
+        "avatar_uuid": best_match[1],
+        "avatar_name": best_match[2],
+        "gateway_id": best_match[3],
+        "region_name": best_match[4],
+        "parcel_id": best_match[5],
+        "base_anchor_z": float(best_match[6]) if best_match[6] is not None else None,
+        "plan_tier": "basic" if str(best_match[7] or "").lower() == "basic" else "full",
+        "status": best_match[8],
+        "expires_at": best_match[9].isoformat() if best_match[9] is not None else None,
     }
 
 
-@router.post("/account/plan-tier")
-def switch_account_plan_tier(
-    body: PlanTierSwitchRequest,
+def _check_80m_protection_conflict(
+    db: Session,
+    avatar_uuid: str,
+    region_name: str,
+    parcel_id: str,
+    target_z: float,
+    exclude_license_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Return privacy-safe conflict info if another user has an active license within 80m."""
+    from sqlalchemy import text
+    _ensure_parcel_license_table(db)
+    r_norm, p_norm = _norm_slot(region_name, parcel_id)
+    rows = db.execute(
+        text("""
+            SELECT id, avatar_uuid, base_anchor_z, expires_at
+            FROM inrealm_parcel_licenses
+            WHERE region_name = :r AND parcel_id = :p AND status = 'active'
+              AND base_anchor_z IS NOT NULL AND avatar_uuid <> :u
+        """),
+        {"r": r_norm, "p": p_norm, "u": avatar_uuid},
+    ).fetchall()
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        if exclude_license_id and row[0] == exclude_license_id:
+            continue
+        exp = row[3]
+        if exp is not None:
+            exp_utc = exp if exp.tzinfo is not None else exp.replace(tzinfo=timezone.utc)
+            if exp_utc < now:
+                continue
+        other_z = float(row[2])
+        if abs(float(target_z) - other_z) < CROSS_TENANT_PROTECT_M:
+            suggested_up = round(other_z + CROSS_TENANT_PROTECT_M, 1)
+            suggested_down = round(max(0.0, other_z - CROSS_TENANT_PROTECT_M), 1)
+            return {
+                "conflict": True,
+                "protect_radius_m": CROSS_TENANT_PROTECT_M,
+                "suggested_up_z": suggested_up,
+                "suggested_down_z": suggested_down if other_z >= CROSS_TENANT_PROTECT_M else None,
+                "message": (
+                    f"当前高度（Z≈{target_z:.1f}m）处于其他租户的 {CROSS_TENANT_PROTECT_M:.0f}m 保护范围内，"
+                    f"无法开通或改绑至此高度。建议移动到 Z ≥ {suggested_up:.1f}m"
+                    + (f"（或 Z ≤ {suggested_down:.1f}m）" if other_z >= CROSS_TENANT_PROTECT_M else "")
+                    + " 后重试。"
+                ),
+            }
+    return None
+
+
+def _upsert_parcel_license(
+    db: Session,
+    *,
+    license_id: str | None = None,
+    avatar_uuid: str,
+    avatar_name: str,
+    gateway_id: str,
+    region_name: str,
+    parcel_id: str,
+    base_anchor_z: float | None,
+    plan_tier: str,
+) -> str:
+    from sqlalchemy import text
+    import uuid as _uuid
+    _ensure_parcel_license_table(db)
+    r_norm, p_norm = _norm_slot(region_name, parcel_id)
+    now = datetime.now(timezone.utc)
+    lic_id = license_id or f"lic_{_uuid.uuid4().hex[:16]}"
+    tier = "basic" if str(plan_tier).strip().lower() == "basic" else "full"
+    db.execute(
+        text("""
+            INSERT INTO inrealm_parcel_licenses (
+                id, avatar_uuid, avatar_name, gateway_id, region_name, parcel_id,
+                base_anchor_z, plan_tier, status, expires_at, created_at, updated_at
+            )
+            VALUES (:id, :u, :n, :g, :r, :p, :z, :t, 'active', NULL, :now, :now)
+            ON CONFLICT (id) DO UPDATE SET
+                region_name = EXCLUDED.region_name,
+                parcel_id = EXCLUDED.parcel_id,
+                base_anchor_z = EXCLUDED.base_anchor_z,
+                plan_tier = EXCLUDED.plan_tier,
+                status = 'active',
+                updated_at = EXCLUDED.updated_at
+        """),
+        {"id": lic_id, "u": avatar_uuid, "n": avatar_name, "g": gateway_id, "r": r_norm, "p": p_norm, "z": base_anchor_z, "t": tier, "now": now},
+    )
+    return lic_id
+
+
+def _derezz_license_bindings(db: Session, gateway_id: str, region_name: str, parcel_id: str, base_anchor_z: float | None) -> int:
+    r_norm, p_norm = _norm_slot(region_name, parcel_id)
+    bindings = (
+        db.query(RegionBinding)
+        .filter(RegionBinding.gateway_id == gateway_id, RegionBinding.enabled.is_(True))
+        .all()
+    )
+    count = 0
+    for b in bindings:
+        br, bp = _norm_slot(b.region_name or "", b.parcel_id or "")
+        if br != r_norm or bp != p_norm:
+            continue
+        bz = float(b.fixed_altitude_m if b.fixed_altitude_m is not None else (b.anchor_z or 0.0))
+        if base_anchor_z is None or abs(bz - base_anchor_z) <= ALTITUDE_FINE_TUNE_MAX_M:
+            b.enabled = False
+            count += 1
+    return count
+
+
+class ParcelLicenseTierSwitchRequest(BaseModel):
+    license_id: str | None = None
+    region_name: str | None = None
+    parcel_id: str | None = None
+    anchor_z: float | None = None
+    plan_tier: str = Field(pattern="^(basic|full)$")
+
+
+class ParcelLicenseRebindRequest(BaseModel):
+    license_id: str
+    target_region_name: str = Field(min_length=1, max_length=128)
+    target_parcel_id: str = Field(min_length=1, max_length=128)
+    target_anchor_z: float = Field(ge=0.0, le=4096.0)
+
+
+@router.get("/parcel-license/check")
+def check_parcel_license(
+    region_name: str,
+    parcel_id: str,
+    anchor_z: float,
     identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Switch account plan between Full (L$65/wk) and Basic (L$25/wk).
-
-    Downgrading Full -> Basic IMMEDIATELY derezzes ALL active scenes for this user
-    and locks out Full scene permissions until upgraded back to Full.
-    """
-    target_tier = body.plan_tier.strip().lower()
-    cur_tier = _get_account_plan_tier(db, identity.avatar_uuid)
-    allowed_row = _get_allowed_avatar_row(db, identity)
-    derezzed_count = 0
-
-    if target_tier == "basic" and cur_tier != "basic":
-        gw_id = _avatar_gateway_id(db, identity)
-        active_bindings = (
-            db.query(RegionBinding)
-            .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
-            .all()
-        )
-        for b in active_bindings:
-            b.enabled = False
-            derezzed_count += 1
-        _set_account_plan_tier(db, identity.avatar_uuid, identity.username, "basic")
-        if allowed_row is not None:
-            allowed_row.price_linden_per_week_scene = BASIC_SCENE_WEEKLY_LINDEN
-        db.commit()
+    """Pre-check whether current (region, parcel, anchor_z) matches an owned license or hits another tenant's 80m protection zone."""
+    matched = _find_matching_parcel_license(db, identity.avatar_uuid, region_name, parcel_id, anchor_z)
+    if matched is not None:
         return {
             "ok": True,
-            "plan_tier": "basic",
-            "weekly_price_linden": BASIC_SCENE_WEEKLY_LINDEN,
-            "derezzed_count": derezzed_count,
-            "message": f"已降档至 Basic（L$25/周），已自动卸载 {derezzed_count} 个场景并锁定 Full 场景权限。",
+            "licensed": True,
+            "license": matched,
+            "conflict": None,
+            "fine_tune_max_m": ALTITUDE_FINE_TUNE_MAX_M,
+            "protect_radius_m": CROSS_TENANT_PROTECT_M,
+        }
+    conflict = _check_80m_protection_conflict(db, identity.avatar_uuid, region_name, parcel_id, anchor_z)
+    return {
+        "ok": True,
+        "licensed": False,
+        "license": None,
+        "conflict": conflict,
+        "fine_tune_max_m": ALTITUDE_FINE_TUNE_MAX_M,
+        "protect_radius_m": CROSS_TENANT_PROTECT_M,
+    }
+
+
+@router.get("/parcel-license/list")
+def list_parcel_licenses(
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from sqlalchemy import text
+    _ensure_parcel_license_table(db)
+    rows = db.execute(
+        text("""
+            SELECT id, region_name, parcel_id, base_anchor_z, plan_tier, status, expires_at, updated_at
+            FROM inrealm_parcel_licenses
+            WHERE avatar_uuid = :u AND status = 'active'
+            ORDER BY updated_at DESC
+        """),
+        {"u": identity.avatar_uuid},
+    ).fetchall()
+    licenses = [
+        {
+            "id": r[0],
+            "region_name": r[1],
+            "parcel_id": r[2],
+            "base_anchor_z": float(r[3]) if r[3] is not None else None,
+            "plan_tier": "basic" if str(r[4] or "").lower() == "basic" else "full",
+            "weekly_price_linden": BASIC_SCENE_WEEKLY_LINDEN if str(r[4] or "").lower() == "basic" else FULL_SCENE_WEEKLY_LINDEN,
+            "status": r[5],
+            "expires_at": r[6].isoformat() if r[6] is not None else None,
+        }
+        for r in rows
+    ]
+    return {"ok": True, "licenses": licenses}
+
+
+@router.post("/parcel-license/plan-tier")
+def switch_parcel_license_tier(
+    body: ParcelLicenseTierSwitchRequest,
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Switch a single Parcel License between Full (L$65/wk) and Basic (L$25/wk).
+
+    Downgrading Full -> Basic IMMEDIATELY derezzes ONLY active scenes in THAT
+    Parcel License's ±30m altitude slot and locks out Full for that license.
+    """
+    from sqlalchemy import text
+    _ensure_parcel_license_table(db)
+    target_tier = body.plan_tier.strip().lower()
+    lic: dict[str, Any] | None = None
+    if body.license_id:
+        row = db.execute(
+            text("""
+                SELECT id, avatar_uuid, avatar_name, gateway_id, region_name, parcel_id, base_anchor_z, plan_tier, status
+                FROM inrealm_parcel_licenses WHERE id = :id AND avatar_uuid = :u AND status = 'active'
+            """),
+            {"id": body.license_id, "u": identity.avatar_uuid},
+        ).fetchone()
+        if row is not None:
+            lic = {
+                "id": row[0], "avatar_uuid": row[1], "avatar_name": row[2], "gateway_id": row[3],
+                "region_name": row[4], "parcel_id": row[5],
+                "base_anchor_z": float(row[6]) if row[6] is not None else None,
+                "plan_tier": "basic" if str(row[7] or "").lower() == "basic" else "full",
+            }
+    elif body.region_name and body.parcel_id and body.anchor_z is not None:
+        lic = _find_matching_parcel_license(db, identity.avatar_uuid, body.region_name, body.parcel_id, body.anchor_z)
+    if lic is None:
+        raise HTTPException(status_code=404, detail="未找到当前高度对应的有效 Parcel License。")
+
+    cur_tier = lic["plan_tier"]
+    derezzed_count = 0
+    if target_tier == "basic" and cur_tier != "basic":
+        derezzed_count = _derezz_license_bindings(db, lic["gateway_id"], lic["region_name"], lic["parcel_id"], lic["base_anchor_z"])
+        _upsert_parcel_license(
+            db, license_id=lic["id"], avatar_uuid=identity.avatar_uuid, avatar_name=identity.username,
+            gateway_id=lic["gateway_id"], region_name=lic["region_name"], parcel_id=lic["parcel_id"],
+            base_anchor_z=lic["base_anchor_z"], plan_tier="basic",
+        )
+        db.commit()
+        return {
+            "ok": True, "license_id": lic["id"], "plan_tier": "basic",
+            "weekly_price_linden": BASIC_SCENE_WEEKLY_LINDEN, "derezzed_count": derezzed_count,
+            "message": f"该 Parcel License 已降档至 Basic（L$25/周），已自动卸载本层 {derezzed_count} 个场景并锁定本层 Full 权限。",
         }
 
     if target_tier == "full" and cur_tier != "full":
         upgrade_diff = FULL_SCENE_WEEKLY_LINDEN - BASIC_SCENE_WEEKLY_LINDEN
+        allowed_row = _get_allowed_avatar_row(db, identity)
         if allowed_row is not None:
             bal = int(allowed_row.paid_balance_linden or 0)
             if bal < upgrade_diff:
@@ -2192,24 +2363,67 @@ def switch_account_plan_tier(
                     detail=f"余额不足（当前 L${bal}，升级 Full 需补差价 L${upgrade_diff}），请先充值。",
                 )
             allowed_row.paid_balance_linden = bal - upgrade_diff
-            allowed_row.price_linden_per_week_scene = FULL_SCENE_WEEKLY_LINDEN
-        _set_account_plan_tier(db, identity.avatar_uuid, identity.username, "full")
+        _upsert_parcel_license(
+            db, license_id=lic["id"], avatar_uuid=identity.avatar_uuid, avatar_name=identity.username,
+            gateway_id=lic["gateway_id"], region_name=lic["region_name"], parcel_id=lic["parcel_id"],
+            base_anchor_z=lic["base_anchor_z"], plan_tier="full",
+        )
         db.commit()
         return {
-            "ok": True,
-            "plan_tier": "full",
-            "weekly_price_linden": FULL_SCENE_WEEKLY_LINDEN,
-            "derezzed_count": 0,
-            "message": "已升级至 Full（L$65/周），Full 场景权限已解锁。",
+            "ok": True, "license_id": lic["id"], "plan_tier": "full",
+            "weekly_price_linden": FULL_SCENE_WEEKLY_LINDEN, "derezzed_count": 0,
+            "message": "该 Parcel License 已升级至 Full（L$65/周），本层 Full 场景权限已解锁。",
         }
 
-    price = BASIC_SCENE_WEEKLY_LINDEN if cur_tier == "basic" else FULL_SCENE_WEEKLY_LINDEN
+    return {
+        "ok": True, "license_id": lic["id"], "plan_tier": cur_tier,
+        "weekly_price_linden": BASIC_SCENE_WEEKLY_LINDEN if cur_tier == "basic" else FULL_SCENE_WEEKLY_LINDEN,
+        "derezzed_count": 0, "message": f"该 Parcel License 当前已是 {cur_tier.upper()}。",
+    }
+
+
+@router.post("/parcel-license/rebind")
+def rebind_parcel_license(
+    body: ParcelLicenseRebindRequest,
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """L$0 rebind an existing active Parcel License to a new (region, parcel, anchor_z).
+
+    Validates the 80m cross-tenant protection zone, derezzes old slot scenes,
+    and resets base_anchor_z=None so the new location prompts Confirm Rez once.
+    """
+    from sqlalchemy import text
+    _ensure_parcel_license_table(db)
+    row = db.execute(
+        text("""
+            SELECT id, gateway_id, region_name, parcel_id, base_anchor_z, plan_tier
+            FROM inrealm_parcel_licenses WHERE id = :id AND avatar_uuid = :u AND status = 'active'
+        """),
+        {"id": body.license_id, "u": identity.avatar_uuid},
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="未找到可改绑的有效 Parcel License。")
+    conflict = _check_80m_protection_conflict(
+        db, identity.avatar_uuid, body.target_region_name, body.target_parcel_id, body.target_anchor_z,
+        exclude_license_id=body.license_id,
+    )
+    if conflict is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=conflict["message"])
+    derezzed = _derezz_license_bindings(db, row[1], row[2], row[3], float(row[4]) if row[4] is not None else None)
+    _upsert_parcel_license(
+        db, license_id=row[0], avatar_uuid=identity.avatar_uuid, avatar_name=identity.username,
+        gateway_id=row[1], region_name=body.target_region_name, parcel_id=body.target_parcel_id,
+        base_anchor_z=None, plan_tier=row[5],
+    )
+    db.commit()
     return {
         "ok": True,
-        "plan_tier": cur_tier,
-        "weekly_price_linden": price,
-        "derezzed_count": 0,
-        "message": f"当前已是 {cur_tier.upper()} 套餐。",
+        "license_id": row[0],
+        "plan_tier": row[5],
+        "derezzed_count": derezzed,
+        "cost_linden": 0,
+        "message": "改绑成功（L$0）。原位置场景已卸载，新位置首次应用场景时请确认基准高度。",
     }
 
 
@@ -2420,39 +2634,34 @@ def rez_scene_for_avatar(
             except Exception:
                 pass
     scene_tier, tier_default_price = _scene_tier_and_price(scene, active_manifest_for_tier)
-    user_plan_tier = _get_account_plan_tier(db, identity.avatar_uuid)
-    if user_plan_tier == "basic" and scene_tier == "full":
+    req_z = float(body.fixed_altitude_m if body.fixed_altitude_m is not None else (body.anchor_z or 0.0))
+    matched_lic = _find_matching_parcel_license(db, identity.avatar_uuid, target_region, target_parcel, req_z)
+    if matched_lic is None:
+        conflict = _check_80m_protection_conflict(db, identity.avatar_uuid, target_region, target_parcel, req_z)
+        if conflict is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=conflict["message"])
+    if matched_lic is not None and matched_lic["plan_tier"] == "basic" and scene_tier == "full":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="当前套餐为 Basic（L$25/周），已锁定 Full 场景权限。请升级至 Full（L$65/周）后再使用。",
+            detail="当前高度 Parcel License 为 Basic（L$25/周），已锁定本层 Full 场景权限。请升级本层至 Full（L$65/周）后再使用。",
         )
     if scene_tier == "basic":
         weekly_cost = BASIC_SCENE_WEEKLY_LINDEN
     else:
         weekly_cost = int(allowed_row.price_linden_per_week_scene or FULL_SCENE_WEEKLY_LINDEN) if allowed_row is not None else FULL_SCENE_WEEKLY_LINDEN
-    req_z = float(body.fixed_altitude_m if body.fixed_altitude_m is not None else (body.anchor_z or 0.0))
-    target_band = _alt_band(req_z)
-    active_gw_bindings = (
-        db.query(RegionBinding)
-        .filter(RegionBinding.gateway_id == gw_id, RegionBinding.enabled.is_(True))
-        .all()
-    )
-    active_slots = {
-        (
-            (b.region_name or "").strip().lower(),
-            (b.parcel_id or "").strip().lower(),
-            _alt_band(float(b.fixed_altitude_m if b.fixed_altitude_m is not None else (b.anchor_z or 0.0))),
-        )
-        for b in active_gw_bindings
-    }
-    target_slot = (target_region.lower(), target_parcel.lower(), target_band)
-    if paid and target_slot not in active_slots and len(active_slots) >= 1:
+    from sqlalchemy import text as _sqlt
+    _ensure_parcel_license_table(db)
+    existing_lic_count = int(db.execute(
+        _sqlt("SELECT COUNT(*) FROM inrealm_parcel_licenses WHERE avatar_uuid = :u AND status = 'active'"),
+        {"u": identity.avatar_uuid},
+    ).scalar() or 0)
+    if paid and matched_lic is None and existing_lic_count >= 1:
         if not body.confirm_extra_slot:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"EXTRA_PARCEL_FEE_REQUIRED: 每个 Parcel 捆绑 Scene 需要单独计费，费用为 {weekly_cost} L$/week，请确认。"
-                    "（选择「Change Parcel」转移原地块，或选择「Pay for New Parcel」为新地块付费开通）"
+                    f"EXTRA_PARCEL_FEE_REQUIRED: 每个高度/地块的 Parcel License 需要单独计费，费用为 {weekly_cost} L$/week，请确认。"
+                    "（选择「改绑已有授权」免费迁移原授权，或选择「新增 Parcel License」付费开通）"
                 ),
             )
         if allowed_row is not None:
@@ -2460,9 +2669,9 @@ def rez_scene_for_avatar(
             if bal < weekly_cost:
                 raise HTTPException(
                     status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                    detail=f"余额不足（当前 L${bal}，新增 Parcel 需 L${weekly_cost}/week），请先点击「Pay for InRealm Scene」充值。",
+                    detail=f"余额不足（当前 L${bal}，新增 Parcel License 需 L${weekly_cost}/week），请先充值。",
                 )
-            allowed_row.max_concurrent_scenes = len(active_slots) + 1
+            allowed_row.max_concurrent_scenes = existing_lic_count + 1
             allowed_row.paid_balance_linden = bal - weekly_cost
             db.flush()
 
@@ -2514,16 +2723,26 @@ def rez_scene_for_avatar(
             except Exception:
                 pass
 
-    # Enforce locked base altitude per (gateway, region, parcel, alt_band) slot:
-    # Switching to any 2nd/3rd scene in the same slot automatically rezzes at the locked base_anchor_z.
-    locked_base_z = _get_slot_base_z(db, gw_id, target_region, target_parcel, target_band)
-    if locked_base_z is not None:
+    # Enforce locked base_anchor_z per Parcel License (no forced 200m banding for personal users;
+    # switching to any 2nd/3rd scene within the same license's ±30m slot aligns automatically).
+    if matched_lic is not None and matched_lic["base_anchor_z"] is not None:
+        locked_base_z = matched_lic["base_anchor_z"]
         saved_az = locked_base_z
         saved_fixed_alt = locked_base_z
         saved_elev = "fixed_altitude"
         saved_mode = "manual_anchor"
     else:
-        _upsert_slot_base_z(db, gw_id, target_region, target_parcel, target_band, req_z)
+        _upsert_parcel_license(
+            db,
+            license_id=matched_lic["id"] if matched_lic is not None else None,
+            avatar_uuid=identity.avatar_uuid,
+            avatar_name=identity.username,
+            gateway_id=gw_id,
+            region_name=target_region,
+            parcel_id=target_parcel,
+            base_anchor_z=req_z,
+            plan_tier=matched_lic["plan_tier"] if matched_lic is not None else scene_tier,
+        )
 
     # Atomically disable any previous active binding for this scene elsewhere,
     # AND disable any OTHER scene's active binding owned by THIS SAME avatar/gateway
@@ -2708,17 +2927,26 @@ def save_scene_placement_and_env(
             binding.anchor_y = body.anchor_y
         if body.anchor_z is not None:
             cur_z = float(binding.fixed_altitude_m if binding.fixed_altitude_m is not None else (binding.anchor_z or 0.0))
-            slot_band = _alt_band(cur_z)
-            base_z = _get_slot_base_z(db, binding.gateway_id, binding.region_name or "", binding.parcel_id or "", slot_band)
-            if base_z is None:
-                base_z = cur_z
-                _upsert_slot_base_z(db, binding.gateway_id, binding.region_name or "", binding.parcel_id or "", slot_band, base_z)
+            lic = _find_matching_parcel_license(db, identity.avatar_uuid, binding.region_name or "", binding.parcel_id or "", cur_z)
+            base_z = lic["base_anchor_z"] if (lic is not None and lic["base_anchor_z"] is not None) else cur_z
+            if lic is None or lic["base_anchor_z"] is None:
+                _upsert_parcel_license(
+                    db,
+                    license_id=lic["id"] if lic is not None else None,
+                    avatar_uuid=identity.avatar_uuid,
+                    avatar_name=identity.username,
+                    gateway_id=binding.gateway_id,
+                    region_name=binding.region_name or "",
+                    parcel_id=binding.parcel_id or "",
+                    base_anchor_z=base_z,
+                    plan_tier=lic["plan_tier"] if lic is not None else "full",
+                )
             if abs(float(body.anchor_z) - base_z) > ALTITUDE_FINE_TUNE_MAX_M:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=(
-                        f"当前槽位基准高度已锁定在 Z={base_z:.1f}m（允许微调 ±{ALTITUDE_FINE_TUNE_MAX_M:.0f}m）。"
-                        "如需大幅改变高度层，请改绑（Change Parcel）或付费开通新槽位。"
+                        f"当前 Parcel License 基准高度已锁定在 Z={base_z:.1f}m（允许微调 ±{ALTITUDE_FINE_TUNE_MAX_M:.0f}m）。"
+                        "如需大幅改变高度，请改绑（L$0）或新增 Parcel License。"
                     ),
                 )
             binding.anchor_z = body.anchor_z
