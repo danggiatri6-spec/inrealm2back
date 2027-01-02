@@ -6079,6 +6079,48 @@ def owner_patch_private_asset(
     return {"ok": True, "asset": _serialize_private_asset_row(row)}
 
 
+@router.post("/owner/private-assets/{asset_id}/thumb")
+async def owner_update_private_asset_thumb(
+    asset_id: str,
+    thumb_file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _owner_id: str = Depends(require_owner),
+) -> dict[str, Any]:
+    _ensure_private_assets_table(db)
+    existing = db.execute(
+        text("SELECT id FROM inrealm_private_assets WHERE id = :id"),
+        {"id": asset_id},
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Private asset not found")
+    thumb_bytes = await thumb_file.read()
+    if not thumb_bytes:
+        raise HTTPException(status_code=422, detail="Thumbnail file is empty")
+    if len(thumb_bytes) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Thumbnail exceeds 10MB limit")
+    thumb_sha = storage.put_bytes(thumb_bytes)
+    thumb_ct = (thumb_file.content_type or "image/webp").strip() or "image/webp"
+    db.execute(
+        text("""
+            UPDATE inrealm_private_assets
+            SET thumb_sha256 = :sha, thumb_media_type = :ct
+            WHERE id = :id
+        """),
+        {"sha": thumb_sha, "ct": thumb_ct, "id": asset_id},
+    )
+    db.commit()
+    row = db.execute(
+        text("""
+            SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
+                   thumb_sha256, thumb_media_type, min_spacing, scale_min,
+                   scale_max, sink, enabled, created_at
+            FROM inrealm_private_assets WHERE id = :id
+        """),
+        {"id": asset_id},
+    ).fetchone()
+    return {"ok": True, "asset": _serialize_private_asset_row(row)}
+
+
 @router.delete("/owner/private-assets/{asset_id}")
 def owner_delete_private_asset(
     asset_id: str,
