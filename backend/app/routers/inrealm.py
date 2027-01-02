@@ -2445,6 +2445,84 @@ def rebind_parcel_license(
     }
 
 
+class ParcelLicenseRevokeRequest(BaseModel):
+    license_id: str
+
+
+@router.get("/account/summary")
+def get_account_summary(
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return current avatar L$ balance + all active Parcel Licenses in one call."""
+    from sqlalchemy import text
+    _ensure_parcel_license_table(db)
+    allowed_row = _get_allowed_avatar_row(db, identity)
+    balance = int(allowed_row.paid_balance_linden or 0) if allowed_row is not None else 0
+    rows = db.execute(
+        text("""
+            SELECT id, region_name, parcel_id, base_anchor_z, plan_tier, status, expires_at
+            FROM inrealm_parcel_licenses
+            WHERE avatar_uuid = :u AND status = 'active'
+            ORDER BY updated_at DESC
+        """),
+        {"u": identity.avatar_uuid},
+    ).fetchall()
+    licenses = [
+        {
+            "id": r[0],
+            "region_name": r[1],
+            "parcel_id": r[2],
+            "base_anchor_z": float(r[3]) if r[3] is not None else None,
+            "plan_tier": "basic" if str(r[4] or "").lower() == "basic" else "full",
+            "weekly_price_linden": BASIC_SCENE_WEEKLY_LINDEN if str(r[4] or "").lower() == "basic" else FULL_SCENE_WEEKLY_LINDEN,
+            "status": r[5],
+            "expires_at": r[6].isoformat() if r[6] is not None else None,
+        }
+        for r in rows
+    ]
+    return {
+        "ok": True,
+        "avatar_uuid": identity.avatar_uuid,
+        "avatar_name": identity.username,
+        "paid_balance_linden": balance,
+        "licenses": licenses,
+    }
+
+
+@router.post("/parcel-license/revoke")
+def revoke_parcel_license(
+    body: ParcelLicenseRevokeRequest,
+    identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete / revoke a Parcel License, derezzing its active scenes and freeing the 80m protection zone."""
+    from sqlalchemy import text
+    _ensure_parcel_license_table(db)
+    row = db.execute(
+        text("""
+            SELECT id, gateway_id, region_name, parcel_id, base_anchor_z
+            FROM inrealm_parcel_licenses WHERE id = :id AND avatar_uuid = :u AND status = 'active'
+        """),
+        {"id": body.license_id, "u": identity.avatar_uuid},
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="未找到该有效的 Parcel License。")
+    derezzed = _derezz_license_bindings(db, row[1], row[2], row[3], float(row[4]) if row[4] is not None else None)
+    now = datetime.now(timezone.utc)
+    db.execute(
+        text("UPDATE inrealm_parcel_licenses SET status = 'revoked', updated_at = :now WHERE id = :id"),
+        {"id": body.license_id, "now": now},
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "license_id": row[0],
+        "derezzed_count": derezzed,
+        "message": f"已删除该 Parcel 权限并卸载 {derezzed} 个场景，该高度 80m 保护区已释放。",
+    }
+
+
 def _scene_tier_and_price(scene: Scene, manifest: dict[str, Any] | None = None) -> tuple[str, int]:
     """Return ('basic', 25) for Basic Scenes (water/land/sky only) or ('full', 65) for Full Scenes."""
     m = manifest or {}
