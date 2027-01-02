@@ -102,7 +102,7 @@ def list_scenes(
         q = q.filter(Scene.owner_id.in_([owner_id, "owner_builtin", "local-owner"]))
     rows = q.order_by(Scene.updated_at.desc()).all()
     scene_ids = [s.id for s in rows]
-    rev_info: dict[tuple[str, int], tuple[str, int, dict[str, bool], bool, str | None, str | None]] = {}
+    rev_info: dict[tuple[str, int], tuple[str, int, dict[str, bool], bool, str | None, str | None, str]] = {}
     existing_scene_ids = set(scene_ids)
     if scene_ids:
         revs = db.query(SceneRevision).filter(SceneRevision.scene_id.in_(scene_ids)).all()
@@ -111,6 +111,8 @@ def list_scenes(
                 m = json.loads(rv.manifest_json or "{}")
                 gt = str(m.get("ground_type") or "")
                 mc = len(((m.get("content") or {}).get("models")) or [])
+                raw_tier = str(m.get("tier") or "").strip().lower()
+                tier_val = "basic" if raw_tier == "basic" else "full"
                 imago_standalone = bool(m.get("imago_standalone", False))
                 linked_imago = str(m.get("linked_imago_scene_id") or "").strip() or None
                 if linked_imago and linked_imago not in existing_scene_ids:
@@ -150,8 +152,8 @@ def list_scenes(
                     }
             except Exception:
                 gt, mc, caps = "", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": True}
-                imago_standalone, linked_imago, source_viewer = False, None, None
-            rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc, caps, imago_standalone, linked_imago, source_viewer)
+                imago_standalone, linked_imago, source_viewer, tier_val = False, None, None, "full"
+            rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc, caps, imago_standalone, linked_imago, source_viewer, tier_val)
 
     # Resolve avatar:<uuid> owner_ids to friendly SL avatar names
     avatar_name_by_owner: dict[str, str] = {}
@@ -172,12 +174,17 @@ def list_scenes(
     out: list[SceneOut] = []
     for s in rows:
         item = _scene_out(s)
-        gt, mc, caps, imago_standalone, linked_imago, source_viewer = rev_info.get(
+        gt, mc, caps, imago_standalone, linked_imago, source_viewer, tier_val = rev_info.get(
             (s.id, s.current_revision),
-            ("", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": True}, False, None, None),
+            ("", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": True}, False, None, None, "full"),
         )
+        sid_low = (s.id or "").strip().lower()
+        title_low = (s.title or "").strip().lower()
+        if tier_val != "basic" and (sid_low.startswith("basic_") or title_low.startswith("basic -") or title_low.startswith("basic:")):
+            tier_val = "basic"
         item.ground_type = gt
         item.model_count = mc
+        item.tier = tier_val
         item.capabilities = caps
         item.imago_standalone = imago_standalone
         item.linked_imago_scene_id = linked_imago

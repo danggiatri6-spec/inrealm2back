@@ -60,6 +60,7 @@ class SceneOut(BaseModel):
     ground_type: str = ""
     model_count: int = 0
     creator_name: str = ""
+    tier: str = "full"
     capabilities: dict[str, bool] = Field(default_factory=lambda: {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False})
     imago_standalone: bool = False
     linked_imago_scene_id: str | None = None

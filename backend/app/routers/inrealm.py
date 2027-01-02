@@ -2536,6 +2536,7 @@ def _scene_tier_and_price(scene: Scene, manifest: dict[str, Any] | None = None) 
 
 @router.get("/scenes")
 def list_rezzable_scenes(
+    include_basic: bool = False,
     identity: SLIdentity = Depends(require_sl_avatar_or_unsigned),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -2634,6 +2635,8 @@ def list_rezzable_scenes(
                 }
             )
             tier, weekly_price = _scene_tier_and_price(s, manifest)
+            if not include_basic and tier == "basic":
+                continue
             items.append({
                 "scene_id": s.id,
                 "title": s.title,
@@ -4280,9 +4283,98 @@ def seed_builtin_forest_assets_and_scene() -> None:
         for legacy_id in ("scene_forest_glade_treegen", "scene_alpine_valley"):
             if db.query(Scene).filter(Scene.id == legacy_id).one_or_none() is not None:
                 _hard_delete_scene(db, legacy_id)
+        _seed_builtin_basic_scenes(db)
         db.commit()
     finally:
         db.close()
+
+
+def _seed_builtin_basic_scenes(db: Session) -> None:
+    """One-time idempotent seed of the 3 Basic Scenes (Ocean / Land / Desert) as real Scene rows.
+
+    Uses `inrealm_seed_flags` so admin renames, capability edits, unpublishes, or deletions
+    are respected across restarts.
+    """
+    from sqlalchemy import text
+
+    db.execute(text(
+        """
+        CREATE TABLE IF NOT EXISTS inrealm_seed_flags (
+            key VARCHAR(64) PRIMARY KEY,
+            created_at VARCHAR(64) NOT NULL
+        )
+        """
+    ))
+    flag_key = "builtin_basic_scenes_v1"
+    already = db.execute(
+        text("SELECT key FROM inrealm_seed_flags WHERE key = :k"),
+        {"k": flag_key},
+    ).fetchone()
+    if already is not None:
+        return
+
+    specs = [
+        (
+            "basic_ocean",
+            "Ocean 海",
+            "Basic Scene：含 Ocean 海水 & Glass Sea 玻璃海全部控制（波浪 / 泡沫 / 透明度 / 反射 / 色调 / 水位）。",
+            "ocean",
+            True,
+            {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": False},
+        ),
+        (
+            "basic_land",
+            "Land 陆地",
+            "Basic Scene：含地形起伏 / 纹理颜色深浅 / 草地密度 / 高度 / 野花控制。",
+            "land_only",
+            False,
+            {"sky": True, "ocean": False, "lake": False, "river": False, "river_lake": False, "season": True, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": True},
+        ),
+        (
+            "basic_desert",
+            "Desert 沙漠",
+            "Basic Scene：含地形起伏 / 沙色（白 → 金黄）控制。",
+            "desert",
+            False,
+            {"sky": True, "ocean": False, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": False},
+        ),
+    ]
+    for sid, title, desc, gt, ocean_on, caps in specs:
+        existing = db.query(Scene).filter(Scene.id == sid).one_or_none()
+        if existing is not None:
+            continue
+        manifest = {
+            "format": "inrealm-scene-pack",
+            "formatVersion": 1,
+            "tier": "basic",
+            "builtin_basic": True,
+            "scene": {"id": sid, "title": title},
+            "ground_type": gt,
+            "ocean_enabled": ocean_on,
+            "capabilities": caps,
+            "content": {"models": []},
+        }
+        scene = Scene(
+            id=sid,
+            owner_id="owner_builtin",
+            title=title,
+            description=desc,
+            visibility="public",
+            status="published",
+            current_revision=1,
+        )
+        db.add(scene)
+        db.flush()
+        db.add(SceneRevision(
+            scene_id=sid,
+            revision_number=1,
+            manifest_json=json.dumps(manifest, ensure_ascii=False),
+        ))
+
+    db.execute(
+        text("INSERT INTO inrealm_seed_flags (key, created_at) VALUES (:k, :ts)"),
+        {"k": flag_key, "ts": datetime.now(timezone.utc).isoformat()},
+    )
 
 
 class RegionStackFloorSpec(BaseModel):
@@ -5445,6 +5537,7 @@ def _public_base_url(request: Request) -> str:
 @router.get("/public/scenes")
 def list_public_inrealm_scenes(
     request: Request,
+    include_basic: bool = False,
     db: Session = Depends(get_db),
 ) -> Response:
     """Public read-only catalog of published InRealm Public Scenes for automatic sync to inrealm.cc (Imago Web)."""
@@ -5462,6 +5555,9 @@ def list_public_inrealm_scenes(
     for s in rows:
         p = _build_public_scene_payload(db, s, base_url)
         m = p.get("manifest") if isinstance(p.get("manifest"), dict) else {}
+        tier, _ = _scene_tier_and_price(s, m)
+        if not include_basic and tier == "basic":
+            continue
         linked_imago = str(m.get("linked_imago_scene_id") or "").strip()
         # Avoid showing duplicate entries when a Viewer scene already has a standalone Imago copy
         if not m.get("imago_standalone") and linked_imago and linked_imago in existing_ids:
