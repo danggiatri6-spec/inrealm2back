@@ -2316,10 +2316,11 @@ def switch_parcel_license_tier(
     _ensure_parcel_license_table(db)
     target_tier = body.plan_tier.strip().lower()
     lic: dict[str, Any] | None = None
+    row = None
     if body.license_id:
         row = db.execute(
             text("""
-                SELECT id, avatar_uuid, avatar_name, gateway_id, region_name, parcel_id, base_anchor_z, plan_tier, status
+                SELECT id, avatar_uuid, avatar_name, gateway_id, region_name, parcel_id, base_anchor_z, plan_tier, status, expires_at
                 FROM inrealm_parcel_licenses WHERE id = :id AND avatar_uuid = :u AND status = 'active'
             """),
             {"id": body.license_id, "u": identity.avatar_uuid},
@@ -2330,6 +2331,7 @@ def switch_parcel_license_tier(
                 "region_name": row[4], "parcel_id": row[5],
                 "base_anchor_z": float(row[6]) if row[6] is not None else None,
                 "plan_tier": "basic" if str(row[7] or "").lower() == "basic" else "full",
+                "expires_at": row[9].isoformat() if row[9] is not None else None,
             }
     elif body.region_name and body.parcel_id and body.anchor_z is not None:
         lic = _find_matching_parcel_license(db, identity.avatar_uuid, body.region_name, body.parcel_id, body.anchor_z)
@@ -2349,18 +2351,31 @@ def switch_parcel_license_tier(
         return {
             "ok": True, "license_id": lic["id"], "plan_tier": "basic",
             "weekly_price_linden": BASIC_SCENE_WEEKLY_LINDEN, "derezzed_count": derezzed_count,
+            "charged_linden": 0, "billable_days": 0,
             "message": f"该 Parcel License 已降档至 Basic（L$25/周），已自动卸载本层 {derezzed_count} 个场景并锁定本层 Full 权限。",
         }
 
     if target_tier == "full" and cur_tier != "full":
-        upgrade_diff = FULL_SCENE_WEEKLY_LINDEN - BASIC_SCENE_WEEKLY_LINDEN
+        import math as _math
+        now_utc = datetime.now(timezone.utc)
+        exp_raw = lic.get("expires_at")
+        if exp_raw:
+            exp_dt = datetime.fromisoformat(exp_raw)
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            rem_sec = max(0.0, (exp_dt - now_utc).total_seconds())
+            billable_days = max(1, min(7, int(_math.ceil(rem_sec / 86400.0)))) if rem_sec > 0 else 7
+        else:
+            billable_days = 7
+        weekly_diff = FULL_SCENE_WEEKLY_LINDEN - BASIC_SCENE_WEEKLY_LINDEN
+        upgrade_diff = int(_math.ceil(weekly_diff * billable_days / 7.0))
         allowed_row = _get_allowed_avatar_row(db, identity)
         if allowed_row is not None:
             bal = int(allowed_row.paid_balance_linden or 0)
             if bal < upgrade_diff:
                 raise HTTPException(
                     status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                    detail=f"余额不足（当前 L${bal}，升级 Full 需补差价 L${upgrade_diff}），请先充值。",
+                    detail=f"余额不足（当前 L${bal}，按 {billable_days} 天向上取整补差价需 L${upgrade_diff}），请先充值。",
                 )
             allowed_row.paid_balance_linden = bal - upgrade_diff
         _upsert_parcel_license(
@@ -2372,7 +2387,8 @@ def switch_parcel_license_tier(
         return {
             "ok": True, "license_id": lic["id"], "plan_tier": "full",
             "weekly_price_linden": FULL_SCENE_WEEKLY_LINDEN, "derezzed_count": 0,
-            "message": "该 Parcel License 已升级至 Full（L$65/周），本层 Full 场景权限已解锁。",
+            "charged_linden": upgrade_diff, "billable_days": billable_days,
+            "message": f"该 Parcel License 已升级至 Full（按 {billable_days} 天计费，不足 1 天按 1 天算，实扣 L${upgrade_diff}），本层 Full 场景权限已解锁。",
         }
 
     return {
