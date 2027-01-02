@@ -120,6 +120,9 @@ if APP_ENV == "production":
         raise RuntimeError("INREALM_CORS_ORIGINS must be explicitly set in production")
     for origin in CORS_ALLOWED_ORIGINS:
         _require_https_cors_origin(origin)
+for _official_origin in ("https://inrealm.cc", "https://www.inrealm.cc"):
+    if _official_origin not in CORS_ALLOWED_ORIGINS:
+        CORS_ALLOWED_ORIGINS.append(_official_origin)
 
 PREVIEW_TICKET_TTL = int(os.getenv("INREALM_PREVIEW_TICKET_TTL", "300"))
 ASSET_GRANT_TTL = int(os.getenv("INREALM_ASSET_GRANT_TTL", "300"))
