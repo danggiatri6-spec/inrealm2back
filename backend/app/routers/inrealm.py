@@ -5049,7 +5049,11 @@ def owner_export_scene_zip(
             zf.writestr(rel_path, data, compress_type=compress)
             del data
     if skipped_assets:
-        logger.warning("export-zip scene=%s rev=%s skipped %d missing/unreadable assets", scene.id, target_rev, len(skipped_assets))
+        import logging
+        logging.getLogger(__name__).warning(
+            "export-zip scene=%s rev=%s skipped %d missing/unreadable assets",
+            scene.id, target_rev, len(skipped_assets),
+        )
 
     safe_ascii = re.sub(r"[^A-Za-z0-9._-]+", "_", (scene.title or scene.id)).strip("_") or scene.id
     ascii_name = f"{safe_ascii}-rev{target_rev}.zip"
