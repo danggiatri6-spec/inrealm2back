@@ -5773,6 +5773,71 @@ def _serialize_private_asset_row(row: Any) -> dict[str, Any]:
     }
 
 
+class CleanupPrivateScenesRequest(BaseModel):
+    keep_avatar_name: str = Field(default="marisa feila", max_length=128)
+    keep_count: int = Field(default=1, ge=0, le=10)
+
+
+@router.post("/owner/private-scenes/cleanup")
+def owner_cleanup_private_scenes(
+    body: CleanupPrivateScenesRequest,
+    db: Session = Depends(get_db),
+    _owner_id: str = Depends(require_owner),
+) -> dict[str, Any]:
+    """Archive/unbind all Private Scenes except the newest keep_count owned by keep_avatar_name."""
+    target_name = (body.keep_avatar_name or "").strip().lower()
+    keep_uuids: set[str] = set()
+    if target_name:
+        for row in db.query(InRealmSceneAllowedAvatar).all():
+            if (row.avatar_name or "").strip().lower() == target_name and row.avatar_uuid:
+                keep_uuids.add(row.avatar_uuid.strip().lower())
+        for g in db.query(SceneAvatarGrant).all():
+            if (g.avatar_name or "").strip().lower() == target_name and g.avatar_uuid:
+                keep_uuids.add(g.avatar_uuid.strip().lower())
+
+    private_scenes = (
+        db.query(Scene)
+        .filter(
+            Scene.visibility.in_(["private", "unlisted"]),
+            Scene.status != "archived",
+        )
+        .order_by(Scene.updated_at.desc())
+        .all()
+    )
+
+    kept: list[dict[str, str]] = []
+    removed: list[dict[str, str]] = []
+    for s in private_scenes:
+        owner_uuid = (s.owner_id or "").replace("avatar:", "").strip().lower()
+        is_target_owner = (owner_uuid in keep_uuids) if keep_uuids else False
+        if not is_target_owner and target_name:
+            grant_match = (
+                db.query(SceneAvatarGrant)
+                .filter(SceneAvatarGrant.scene_id == s.id)
+                .all()
+            )
+            if any((g.avatar_name or "").strip().lower() == target_name for g in grant_match):
+                is_target_owner = True
+
+        if is_target_owner and len(kept) < body.keep_count:
+            kept.append({"id": s.id, "title": s.title})
+            continue
+
+        s.status = "archived"
+        db.query(RegionBinding).filter(RegionBinding.scene_id == s.id).update({"enabled": False})
+        db.query(SceneAvatarGrant).filter(SceneAvatarGrant.scene_id == s.id).delete()
+        removed.append({"id": s.id, "title": s.title})
+
+    db.commit()
+    return {
+        "ok": True,
+        "kept_count": len(kept),
+        "removed_count": len(removed),
+        "kept": kept,
+        "removed": removed,
+    }
+
+
 @router.get("/owner/private-assets")
 def owner_list_private_assets(
     db: Session = Depends(get_db),
