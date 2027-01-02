@@ -5761,16 +5761,22 @@ def _serialize_private_asset_row(row: Any) -> dict[str, Any]:
 def owner_list_private_assets(
     db: Session = Depends(get_db),
     _owner_id: str = Depends(require_owner),
-) -> dict[str, Any]:
-    _ensure_private_assets_table(db)
-    rows = db.execute(text("""
-        SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
-               thumb_sha256, thumb_media_type, min_spacing, scale_min,
-               scale_max, sink, enabled, created_at
-        FROM inrealm_private_assets
-        ORDER BY created_at DESC
-    """)).fetchall()
-    return {"assets": [_serialize_private_asset_row(r) for r in rows]}
+) -> Any:
+    try:
+        _ensure_private_assets_table(db)
+        rows = db.execute(text("""
+            SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
+                   thumb_sha256, thumb_media_type, min_spacing, scale_min,
+                   scale_max, sink, enabled, created_at
+            FROM inrealm_private_assets
+            ORDER BY created_at DESC
+        """)).fetchall()
+        return {"assets": [_serialize_private_asset_row(r) for r in rows]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=500, content={"detail": f"list_private_assets failed: {exc}"})
 
 
 @router.post("/owner/private-assets")
@@ -5786,73 +5792,79 @@ async def owner_upload_private_asset(
     thumb_file: UploadFile | None = File(default=None),
     db: Session = Depends(get_db),
     _owner_id: str = Depends(require_owner),
-) -> dict[str, Any]:
-    _ensure_private_assets_table(db)
-    cat = category.strip().lower()
-    if cat not in {"temperate", "tropical", "shrub_grass", "rock"}:
-        cat = "temperate"
-    lyr = layer.strip().lower()
-    if lyr not in {"tree", "shrub", "grass", "rock"}:
-        lyr = "rock" if cat == "rock" else "tree"
+) -> Any:
+    try:
+        _ensure_private_assets_table(db)
+        cat = category.strip().lower()
+        if cat not in {"temperate", "tropical", "shrub_grass", "rock"}:
+            cat = "temperate"
+        lyr = layer.strip().lower()
+        if lyr not in {"tree", "shrub", "grass", "rock"}:
+            lyr = "rock" if cat == "rock" else "tree"
 
-    glb_bytes = await glb_file.read()
-    if not glb_bytes:
-        raise HTTPException(status_code=422, detail="GLB file is empty")
-    if len(glb_bytes) > MAX_ASSET_BYTES:
-        raise HTTPException(status_code=413, detail="GLB file exceeds size limit")
-    glb_sha = storage.put_bytes(glb_bytes)
+        glb_bytes = await glb_file.read()
+        if not glb_bytes:
+            raise HTTPException(status_code=422, detail="GLB file is empty")
+        if len(glb_bytes) > MAX_ASSET_BYTES:
+            raise HTTPException(status_code=413, detail="GLB file exceeds size limit")
+        glb_sha = storage.put_bytes(glb_bytes)
 
-    thumb_sha = ""
-    thumb_ct = "image/webp"
-    if thumb_file is not None:
-        thumb_bytes = await thumb_file.read()
-        if thumb_bytes:
-            if len(thumb_bytes) > 10 * 1024 * 1024:
-                raise HTTPException(status_code=413, detail="Thumbnail exceeds 10MB limit")
-            thumb_sha = storage.put_bytes(thumb_bytes)
-            thumb_ct = (thumb_file.content_type or "image/webp").strip() or "image/webp"
+        thumb_sha = ""
+        thumb_ct = "image/webp"
+        if thumb_file is not None:
+            thumb_bytes = await thumb_file.read()
+            if thumb_bytes:
+                if len(thumb_bytes) > 10 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="Thumbnail exceeds 10MB limit")
+                thumb_sha = storage.put_bytes(thumb_bytes)
+                thumb_ct = (thumb_file.content_type or "image/webp").strip() or "image/webp"
 
-    asset_id = new_opaque_id("pa_", 10)
-    now = datetime.now(timezone.utc)
-    db.execute(
-        text("""
-            INSERT INTO inrealm_private_assets (
-                id, name, category, layer, glb_sha256, glb_size_bytes,
-                thumb_sha256, thumb_media_type, min_spacing, scale_min,
-                scale_max, sink, enabled, created_at
-            ) VALUES (
-                :id, :name, :category, :layer, :glb_sha256, :glb_size_bytes,
-                :thumb_sha256, :thumb_media_type, :min_spacing, :scale_min,
-                :scale_max, :sink, TRUE, :created_at
-            )
-        """),
-        {
-            "id": asset_id,
-            "name": name.strip(),
-            "category": cat,
-            "layer": lyr,
-            "glb_sha256": glb_sha,
-            "glb_size_bytes": len(glb_bytes),
-            "thumb_sha256": thumb_sha,
-            "thumb_media_type": thumb_ct,
-            "min_spacing": float(min_spacing),
-            "scale_min": float(scale_min),
-            "scale_max": float(scale_max),
-            "sink": float(sink),
-            "created_at": now,
-        },
-    )
-    db.commit()
-    row = db.execute(
-        text("""
-            SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
-                   thumb_sha256, thumb_media_type, min_spacing, scale_min,
-                   scale_max, sink, enabled, created_at
-            FROM inrealm_private_assets WHERE id = :id
-        """),
-        {"id": asset_id},
-    ).fetchone()
-    return {"ok": True, "asset": _serialize_private_asset_row(row)}
+        asset_id = new_opaque_id("pa_", 10)
+        now = datetime.now(timezone.utc)
+        db.execute(
+            text("""
+                INSERT INTO inrealm_private_assets (
+                    id, name, category, layer, glb_sha256, glb_size_bytes,
+                    thumb_sha256, thumb_media_type, min_spacing, scale_min,
+                    scale_max, sink, enabled, created_at
+                ) VALUES (
+                    :id, :name, :category, :layer, :glb_sha256, :glb_size_bytes,
+                    :thumb_sha256, :thumb_media_type, :min_spacing, :scale_min,
+                    :scale_max, :sink, TRUE, :created_at
+                )
+            """),
+            {
+                "id": asset_id,
+                "name": name.strip(),
+                "category": cat,
+                "layer": lyr,
+                "glb_sha256": glb_sha,
+                "glb_size_bytes": len(glb_bytes),
+                "thumb_sha256": thumb_sha,
+                "thumb_media_type": thumb_ct,
+                "min_spacing": float(min_spacing),
+                "scale_min": float(scale_min),
+                "scale_max": float(scale_max),
+                "sink": float(sink),
+                "created_at": now,
+            },
+        )
+        db.commit()
+        row = db.execute(
+            text("""
+                SELECT id, name, category, layer, glb_sha256, glb_size_bytes,
+                       thumb_sha256, thumb_media_type, min_spacing, scale_min,
+                       scale_max, sink, enabled, created_at
+                FROM inrealm_private_assets WHERE id = :id
+            """),
+            {"id": asset_id},
+        ).fetchone()
+        return {"ok": True, "asset": _serialize_private_asset_row(row)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=500, content={"detail": f"upload_private_asset failed: {exc}"})
 
 
 class PrivateAssetPatchRequest(BaseModel):
