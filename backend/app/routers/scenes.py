@@ -131,6 +131,8 @@ def list_scenes(
                         "season": bool(raw_caps.get("season", False)),
                         "wind": bool(raw_caps.get("wind", False)),
                         "foliage_scale": bool(raw_caps.get("foliage_scale", False)),
+                        "weather_rain": bool(raw_caps.get("weather_rain", True)),
+                        "weather_snow": bool(raw_caps.get("weather_snow", True)),
                     }
                 else:
                     is_stream = gt in ("stream_valley", "alpine_valley")
@@ -143,9 +145,11 @@ def list_scenes(
                         "season": False,
                         "wind": False,
                         "foliage_scale": False,
+                        "weather_rain": True,
+                        "weather_snow": True,
                     }
             except Exception:
-                gt, mc, caps = "", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False}
+                gt, mc, caps = "", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": True}
                 imago_standalone, linked_imago, source_viewer = False, None, None
             rev_info[(rv.scene_id, rv.revision_number)] = (gt, mc, caps, imago_standalone, linked_imago, source_viewer)
 
@@ -170,7 +174,7 @@ def list_scenes(
         item = _scene_out(s)
         gt, mc, caps, imago_standalone, linked_imago, source_viewer = rev_info.get(
             (s.id, s.current_revision),
-            ("", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False}, False, None, None),
+            ("", 0, {"sky": True, "ocean": True, "lake": False, "river": False, "river_lake": False, "season": False, "wind": False, "foliage_scale": False, "weather_rain": True, "weather_snow": True}, False, None, None),
         )
         item.ground_type = gt
         item.model_count = mc
