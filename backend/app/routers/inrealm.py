@@ -2753,12 +2753,13 @@ def rez_scene_for_avatar(
                 f"（当前角色 Z={float(body.avatar_z):.1f}m，目标 Z={req_z:.1f}m）。请先移动到目标高度附近再操作。"
             ),
         )
+    is_private_scene = (scene.visibility or "").strip().lower() in {"private", "unlisted"}
     matched_lic = _find_matching_parcel_license(db, identity.avatar_uuid, target_region, target_parcel, req_z)
-    if matched_lic is None:
+    if not is_private_scene and matched_lic is None:
         conflict = _check_80m_protection_conflict(db, identity.avatar_uuid, target_region, target_parcel, req_z)
         if conflict is not None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=conflict["message"])
-    if matched_lic is not None and matched_lic["plan_tier"] == "basic" and scene_tier == "full":
+    if not is_private_scene and matched_lic is not None and matched_lic["plan_tier"] == "basic" and scene_tier == "full":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="当前高度 Parcel License 为 Basic（L$25/周），已锁定本层 Full 场景权限。请升级本层至 Full（L$65/周）后再使用。",
@@ -2773,7 +2774,7 @@ def rez_scene_for_avatar(
         _sqlt("SELECT COUNT(*) FROM inrealm_parcel_licenses WHERE avatar_uuid = :u AND status = 'active'"),
         {"u": identity.avatar_uuid},
     ).scalar() or 0)
-    if paid and matched_lic is None and existing_lic_count >= 1:
+    if not is_private_scene and paid and matched_lic is None and existing_lic_count >= 1:
         if not body.confirm_extra_slot:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
