@@ -925,6 +925,7 @@ class RezSceneRequest(BaseModel):
     fixed_altitude_m: float | None = None
     hide_outside_parcel: bool = True
     confirm_extra_slot: bool = False
+    avatar_z: float | None = None
 
 
 def _avatar_gateway_id(db: Session, identity: SLIdentity) -> str:
@@ -2037,6 +2038,7 @@ BASIC_SCENE_WEEKLY_LINDEN = 25
 FULL_SCENE_WEEKLY_LINDEN = 65
 ALTITUDE_FINE_TUNE_MAX_M = 15.0
 CROSS_TENANT_PROTECT_M = 80.0
+REZ_MAX_DIST_FROM_AVATAR_M = 30.0
 
 
 def _ensure_parcel_license_table(db: Session) -> None:
@@ -2651,6 +2653,14 @@ def rez_scene_for_avatar(
                 pass
     scene_tier, tier_default_price = _scene_tier_and_price(scene, active_manifest_for_tier)
     req_z = float(body.fixed_altitude_m if body.fixed_altitude_m is not None else (body.anchor_z or 0.0))
+    if body.avatar_z is not None and abs(req_z - float(body.avatar_z)) > REZ_MAX_DIST_FROM_AVATAR_M:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"禁止在当前角色高度 ±{REZ_MAX_DIST_FROM_AVATAR_M:.0f}m 以外 Rez 场景"
+                f"（当前角色 Z={float(body.avatar_z):.1f}m，目标 Z={req_z:.1f}m）。请先移动到目标高度附近再操作。"
+            ),
+        )
     matched_lic = _find_matching_parcel_license(db, identity.avatar_uuid, target_region, target_parcel, req_z)
     if matched_lic is None:
         conflict = _check_80m_protection_conflict(db, identity.avatar_uuid, target_region, target_parcel, req_z)
@@ -2714,6 +2724,14 @@ def rez_scene_for_avatar(
     saved_fixed_alt = body.fixed_altitude_m
 
     req_z = float(body.fixed_altitude_m if body.fixed_altitude_m is not None else (body.anchor_z or 0.0))
+    if body.avatar_z is not None and abs(req_z - float(body.avatar_z)) > REZ_MAX_DIST_FROM_AVATAR_M:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"禁止在当前角色高度 ±{REZ_MAX_DIST_FROM_AVATAR_M:.0f}m 以外 Rez 场景"
+                f"（当前角色 Z={float(body.avatar_z):.1f}m，目标 Z={req_z:.1f}m）。请先移动到目标高度附近再操作。"
+            ),
+        )
 
     if (is_default_zero_placement or is_viewer_default_rez) and scene.current_revision >= 1:
         rev = (
